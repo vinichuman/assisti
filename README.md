@@ -81,7 +81,7 @@ A chave fica visível no código do site. Para a API do TMDB isso é comum em pr
 
 ## Atualizando o app
 
-Depois de mudar algum arquivo, troque `assisti-v12` por `assisti-v13` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
+Depois de mudar algum arquivo, troque `assisti-v14` por `assisti-v15` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
 
 ## Arquivos
 

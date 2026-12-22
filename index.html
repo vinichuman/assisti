@@ -61,6 +61,9 @@ svg.i{width:1.4em;height:1.4em;fill:none;stroke:currentColor;stroke-width:2;stro
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-hist" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><rect x="4" y="8" width="16" height="11" rx="2"/><circle cx="16" cy="13.5" r="1.2"/></symbol>
   <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></symbol>
 </svg>
 
@@ -307,6 +310,7 @@ dialog::backdrop{background:rgba(8,7,10,.55)}
 @media(min-width:700px){dialog{margin:auto;width:min(620px,92vw);border-radius:24px}}
 html.tv dialog{width:min(900px,80vw)}
 .sheet{padding:10px 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:16px}
+.sheet:focus{outline:none}
 .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:0 auto}
 @media(min-width:700px){.grab{display:none}.sheet{padding-top:22px}}
 .shead{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -351,7 +355,7 @@ html.tv dialog{width:min(900px,80vw)}
 .btn.sm{height:40px;padding:0 14px;font-size:.88rem}
 .btn.sm svg{width:18px;height:18px}
 </style>
-<dialog id="detail" aria-label="Detalhes do título"><div class="sheet" id="dBody"></div></dialog>
+<dialog id="detail" aria-label="Detalhes do título"><div class="sheet" tabindex="-1" autofocus id="dBody"></div></dialog>
 
 <style>
 .q{display:flex;flex-direction:column;gap:8px}
@@ -365,23 +369,65 @@ html.tv dialog{width:min(900px,80vw)}
 .why{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
 .why span{font-size:.78rem;font-weight:600;padding:4px 10px;border-radius:99px;background:var(--brand-soft);color:var(--brand-ink)}
 .why span:first-child{background:var(--accent-soft);color:var(--accent-ink)}
+.bet{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:center;padding:12px 14px;border-radius:16px;background:var(--brand-soft);color:var(--brand-ink)}
+.bet svg{width:26px;height:26px}
+.bet b{display:block;font-size:.95rem}
+.bet small{display:block;font-size:.82rem;opacity:.85;margin-top:2px}
+.bet.hit{background:light-dark(#dff5e1,#16341b);color:light-dark(#1d6b2a,#a6e6b0)}
+.bet.miss{background:var(--surface2);color:var(--mute)}
+.bet.soft{background:var(--surface2);color:var(--mute)}
+.betline{display:inline-flex;align-items:center;gap:6px;margin-top:10px;font-size:.85rem;font-weight:600;color:var(--brand-ink);background:var(--brand-soft);padding:5px 12px;border-radius:99px}
+.betline svg{width:16px;height:16px}
+.betsum{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:12px 16px;margin:-10px 0 22px;font-size:.92rem}
+.betsum svg{width:22px;height:22px;color:var(--brand);flex:none}
+.prog{display:flex;flex-direction:column;gap:8px;padding:14px;border-radius:16px;background:var(--surface2)}
+.prog .ph1{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.prog .pbtn{display:flex;gap:6px;align-items:center}
+.prog .pbtn .icon-btn{width:40px;height:40px;font-size:1.3rem;font-weight:700;background:var(--surface);color:var(--ink)}
+.prog .pbtn .icon-btn:disabled{opacity:.4}
+.prog small{color:var(--mute);font-size:.85rem}
+.bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--brand);border-radius:3px}
+.card .bar{margin:6px 2px 0;height:4px}
+.bedrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:600;font-size:.92rem;margin-top:2px}
+.bedrow input{height:40px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:0 10px;font:inherit}
+.bedrow span{color:var(--mute);font-weight:500}
+.promo.plan{background:var(--brand-soft);color:var(--ink)}
+.promo.plan .ico,.promo.match .ico{background:var(--surface)}
+.save{background:linear-gradient(120deg,var(--brand),color-mix(in srgb,var(--brand) 55%,#0b2a2a));color:#fff;border-radius:20px;padding:18px}
+.save b{display:block;font-size:2rem;font-weight:800;line-height:1.1}
+.save span{font-size:.9rem;opacity:.9}
+.month-p{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding:14px;border:1px solid var(--line);border-radius:18px;background:var(--surface)}
+.month-p>img,.month-p>.nologo{width:52px;height:52px;border-radius:12px;object-fit:cover;background:var(--surface2)}
+.month-p .mh{font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--brand-ink)}
+.month-p b{display:block;font-size:1.05rem}
+.month-p .meta{font-size:.85rem}
+.month-p .mp{display:flex;gap:6px;margin-top:10px;overflow:hidden}
+.month-p .mp .ph{width:46px;flex:none;border-radius:8px}
+.month-p .mp .ph .gt{font-size:.5rem}
+.month-p .tagmine{margin-left:6px;font-size:.72rem;font-weight:700;color:var(--brand-ink);background:var(--brand-soft);padding:2px 8px;border-radius:99px;vertical-align:middle}
+.plist{display:flex;flex-direction:column;gap:10px}
+.pextra{font-size:.88rem;color:var(--mute);background:var(--surface2);border-radius:16px;padding:12px 14px}
+.pextra b{color:var(--ink)}
 .loading{display:flex;align-items:center;gap:10px;color:var(--mute);padding:20px 0;justify-content:center}
 .spin{width:22px;height:22px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--brand);animation:sp 1s linear infinite}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
-<dialog id="pick" aria-label="Escolha por mim"><div class="sheet" id="pBody"></div></dialog>
+<dialog id="pick" aria-label="Escolha por mim"><div class="sheet" tabindex="-1" autofocus id="pBody"></div></dialog>
 
-<dialog id="quick" aria-label="Ações rápidas"><div class="sheet" id="qBody"></div></dialog>
+<dialog id="quick" aria-label="Ações rápidas"><div class="sheet" tabindex="-1" autofocus id="qBody"></div></dialog>
 
-<dialog id="profile" aria-label="Perfil"><div class="sheet" id="pfBody"></div></dialog>
+<dialog id="profile" aria-label="Perfil"><div class="sheet" tabindex="-1" autofocus id="pfBody"></div></dialog>
 
-<dialog id="story" aria-label="Compartilhar"><div class="sheet" id="stBody"></div></dialog>
+<dialog id="story" aria-label="Compartilhar"><div class="sheet" tabindex="-1" autofocus id="stBody"></div></dialog>
 
-<dialog id="compat" aria-label="Combina comigo"><div class="sheet" id="cBody"></div></dialog>
+<dialog id="plan" aria-label="Qual streaming assinar"><div class="sheet" tabindex="-1" autofocus id="plBody"></div></dialog>
 
-<dialog id="more" aria-label="Mais filtros"><div class="sheet" id="mBody"></div></dialog>
+<dialog id="compat" aria-label="Combina comigo"><div class="sheet" tabindex="-1" autofocus id="cBody"></div></dialog>
 
-<dialog id="settings" aria-label="Ajustes"><div class="sheet" id="sBody"></div></dialog>
+<dialog id="more" aria-label="Mais filtros"><div class="sheet" tabindex="-1" autofocus id="mBody"></div></dialog>
+
+<dialog id="settings" aria-label="Ajustes"><div class="sheet" tabindex="-1" autofocus id="sBody"></div></dialog>
 
 <style>
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:40;background:var(--ink);color:var(--bg);border-radius:14px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:12px;font-size:.92rem;font-weight:500;max-width:calc(100% - 24px);box-shadow:0 10px 30px rgba(0,0,0,.25)}

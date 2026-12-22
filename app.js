@@ -39,6 +39,7 @@ const strip = it => { const o = {...it}; delete o._pending; return o; };
 function saveLocal(){ writeJSON(LKEY, [...items.values()]); }
 function put(it, quiet){
   it.updatedAt = Date.now();
+  if (!it.bet && !it.rating && !it.betRes){ const b = predict(it); if (b) it.bet = b; }
   items.set(it.id, it); saveLocal(); if (!quiet) renderAll();
   if (col) col.doc(it.id).set(strip(it)).catch(() => toast('Não consegui salvar na sua conta agora. Ficou salvo neste aparelho.'));
   else if (IN_CLAUDE) it._pending = true;
@@ -92,8 +93,10 @@ async function enrich(obj){
     genres: genreNames((d.genres || []).map(g => g.id)),
     runtime: obj.tmdb.type === 'movie' ? (d.runtime || 0) : (d.episode_run_time?.[0] || d.last_episode_to_air?.runtime || 0),
     seasons: d.number_of_seasons || 0,
+    episodes: d.number_of_episodes || 0,
+    tscore: d.vote_average || 0,
     overview: d.overview || '',
-    providers: [...(br.flatrate || []), ...(br.free || []), ...(br.ads || [])].filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }),
+    providers: [...(br.flatrate || []), ...(br.free || []).map(p => ({...p, _free:1})), ...(br.ads || []).map(p => ({...p, _free:1}))].filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }),
     rentOnly: !br.flatrate && !!(br.rent || br.buy)
   };
   provCache.set(k, out);
@@ -145,6 +148,78 @@ function ph(it, {size = 'w342', badge = '', fav = false} = {}){
 const stBadge = it => `<span class="badge">${ic(ST_ICON[it.status])}${ST[it.status]}</span>`;
 const mini = n => n ? `<span class="mini">${ic('star')}${n}</span>` : '';
 const fmtRun = m => !m ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}`;
+const DAY = 864e5;
+const money = v => 'R$ ' + v.toFixed(2).replace('.', ',');
+
+/* ================= aposta de nota ================= */
+const RLBL = ['', 'Não gostei', 'Mais ou menos', 'Bom', 'Muito bom', 'Amei'];
+function tasteModel(){
+  const rated = [...items.values()].filter(i => i.rating);
+  if (rated.length < 3) return null;
+  const m = rated.reduce((s, i) => s + i.rating, 0) / rated.length;
+  const g = {}, k = {};
+  for (const i of rated){
+    const d = i.rating - m;
+    for (const x of i.genres || []){ g[x] ??= [0, 0]; g[x][0] += d; g[x][1]++; }
+    k[i.kind] ??= [0, 0]; k[i.kind][0] += d; k[i.kind][1]++;
+  }
+  const off = o => Object.fromEntries(Object.entries(o).map(([x, [s, n]]) => [x, s / (n + 2)]));  // poucos exemplos pesam menos
+  return {m, g:off(g), k:off(k)};
+}
+function predict(it, M = tasteModel()){
+  if (!M) return 0;
+  const gs = (it.genres || []).map(x => M.g[x]).filter(v => v !== undefined);
+  let p = M.m + (gs.length ? gs.reduce((a, b) => a + b, 0) / gs.length * 1.4 : 0) + (M.k[it.kind] || 0) * .6;
+  const ts = it.tscore || it.score;
+  if (ts) p += Math.max(-1, Math.min(.8, (ts - 7) * .45));
+  return Math.max(1, Math.min(5, Math.round(p)));
+}
+function betScore(){ const r = [...items.values()].filter(i => i.betRes); return {n:r.length, hit:r.filter(i => i.betRes === 'hit').length, near:r.filter(i => i.betRes === 'near').length}; }
+function betHTML(it){
+  const sc = betScore(), plac = sc.n ? `Placar: acertei ${sc.hit} de ${sc.n}${sc.near ? ` (e quase em ${sc.near})` : ''}.` : '';
+  if (it.betRes && it.bet){
+    const t = {hit:'Acertei!', near:'Quase!', miss:'Errei essa'}[it.betRes];
+    return `<div class="bet ${it.betRes}">${ic('target')}<div><b>Apostei ${it.bet}★ · ${t}</b><small>${plac}</small></div></div>`;
+  }
+  if (it.bet && !it.rating) return `<div class="bet">${ic('target')}<div><b>Minha aposta: você vai dar ${it.bet}★</b><small>${RLBL[it.bet]}. Dê sua nota depois de assistir e veja se eu acertei.${plac ? ' ' + plac : ''}</small></div></div>`;
+  if (!it.rating && !tasteModel()) return `<div class="bet soft">${ic('target')}<div><small>Dê nota pra 3 títulos e eu começo a apostar quanto você vai gostar de cada um.</small></div></div>`;
+  return '';
+}
+
+/* ================= episódios e ritmo ================= */
+function pace(it){
+  const log = (it.epLog || []).filter(t => t > Date.now() - 21 * DAY);
+  if (log.length < 3) return 0;
+  return log.length / Math.max(1, (Date.now() - log[0]) / DAY);
+}
+const fmtDay = d => d.toLocaleDateString('pt-BR', {day:'numeric', month:'long'});
+function forecast(it){
+  const N = it.eps || 0, ep = it.ep || 0, r = pace(it);
+  if (!r) return ep ? 'Continue marcando os episódios e eu calculo quando você termina.' : 'Marque cada episódio que assistir. Depois de alguns, eu digo quando você termina.';
+  const rate = (Math.round(r * 10) / 10).toString().replace('.', ',');
+  if (!N || ep >= N) return `Seu ritmo: ~${rate} episódio${r >= 1.5 ? 's' : ''} por dia.`;
+  const days = Math.ceil((N - ep) / r);
+  const hrs = it.runtime ? (N - ep) * it.runtime : 0;
+  const left = hrs ? ` Faltam ~${hrs < 90 ? fmtRun(Math.round(hrs)) : Math.round(hrs / 60) + 'h'}.` : '';
+  const when = days > 365 ? 'daqui a mais de um ano' : days <= 1 ? 'até amanhã' : 'em ' + fmtDay(new Date(Date.now() + days * DAY));
+  return `No seu ritmo (~${rate} por dia), você termina ${when}.${left}`;
+}
+function progHTML(it){
+  const ep = it.ep || 0, N = it.eps || 0;
+  return `<div class="prog"><div class="ph1"><b>${N ? `Episódio ${ep} de ${N}` : `${ep} episódio${ep === 1 ? '' : 's'} assistido${ep === 1 ? '' : 's'}`}</b>
+    <div class="pbtn"><button type="button" class="icon-btn" data-act="ep-" aria-label="Desmarcar um episódio" ${ep ? '' : 'disabled'}>−</button><button type="button" class="btn tonal sm" data-act="ep+">${ic('plus')}1 episódio</button></div></div>
+    ${N ? `<div class="bar"><i style="width:${Math.min(100, ep / N * 100)}%"></i></div>` : ''}<small>${esc(forecast(it))}</small></div>`;
+}
+
+/* ================= até a hora de dormir ================= */
+function bedMins(){
+  const [h, m] = (prefs.bed || '23:30').split(':').map(Number);
+  const n = new Date(), b = new Date(n); b.setHours(h, m, 0, 0);
+  if (b <= n){ if (n - b < 3 * 36e5) return 0; b.setDate(b.getDate() + 1); }
+  return Math.max(0, Math.round((b - n) / 6e4) - 5);
+}
+const endAt = min => new Date(Date.now() + min * 6e4).toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'});
+const freeTxt = m => m <= 0 ? 'já passou da hora' : `você tem ${fmtRun(m)} livre`;
 
 /* ================= busca tolerante ================= */
 function lev(a, b){
@@ -210,7 +285,7 @@ function renderList(){
   const a = filtered(), out = $('out'), e = $('empty');
   const plain = !F.q && Object.keys(DEF).every(k => F[k] === DEF[k]);
   const watching = plain ? [...items.values()].filter(i => i.status === 'watching').sort((x, y) => y.updatedAt - x.updatedAt) : [];
-  $('cont').innerHTML = watching.length ? `<div class="shelf"><h2>Continuar assistindo</h2><div class="hs">${watching.map(it => `<button type="button" class="card" data-open="${esc(it.id)}">${ph(it, {fav:it.fav})}<div class="ct">${esc(it.title)}</div><div class="cm">${esc(it.kind)}</div></button>`).join('')}</div></div>` : '';
+  $('cont').innerHTML = watching.length ? `<div class="shelf"><h2>Continuar assistindo</h2><div class="hs">${watching.map(it => `<button type="button" class="card" data-open="${esc(it.id)}">${ph(it, {fav:it.fav})}<div class="ct">${esc(it.title)}</div><div class="cm">${isSeries(it) && it.ep ? `Ep ${it.ep}${it.eps ? ' de ' + it.eps : ''}` : esc(it.kind)}</div>${it.eps && it.ep ? `<div class="bar"><i style="width:${Math.min(100, it.ep / it.eps * 100)}%"></i></div>` : ''}</button>`).join('')}</div></div>` : '';
   const total = items.size;
   $('count').textContent = total ? (a.length === total ? `${total} título${total > 1 ? 's' : ''}` : `${a.length} de ${total}`) : '';
   $$('.toggle button').forEach(b => b.setAttribute('aria-pressed', b.dataset.layout === prefs.layout));
@@ -227,7 +302,9 @@ function renderList(){
     e.innerHTML = `<div class="art">${ic('list')}</div><h2>Comece sua lista</h2><div>Busque um filme, série ou desenho lá em cima. ${IN_CLAUDE ? 'Ele entra na lista com um toque.' : 'A capa e as informações vêm sozinhas.'}</div><div class="btns"><button type="button" class="btn primary" data-act="focus-search">${ic('search')}Buscar um título</button><button type="button" class="btn out" data-view="discover">${ic('compass')}Ver ideias</button></div>`;
   } else if (!a.length){
     e.hidden = false;
-    e.innerHTML = `<h2>Nada por aqui</h2><div>Nenhum título bate com esses filtros${F.q ? ' e com a busca' : ''}.</div><div class="btns"><button type="button" class="btn out" data-act="clear-all">Limpar filtros</button></div>`;
+    const onlyQ = F.q && Object.keys(DEF).every(k => F[k] === DEF[k]);
+    e.innerHTML = onlyQ ? `<div>“${esc(F.q)}” não está na sua lista. Escolha um resultado da busca pra adicionar.</div>`
+      : `<h2>Nada por aqui</h2><div>Nenhum título bate com esses filtros${F.q ? ' e com a busca' : ''}.</div><div class="btns"><button type="button" class="btn out" data-act="clear-all">Limpar filtros</button></div>`;
   } else e.hidden = true;
 }
 function renderHistory(){
@@ -240,8 +317,10 @@ function renderHistory(){
   const gc = {}; done.forEach(i => (i.genres || []).forEach(g => gc[g] = (gc[g] || 0) + (i.rating || 3)));
   const top = Object.entries(gc).sort((a, b) => b[1] - a[1])[0]?.[0] || '–';
   const yr = new Date().getFullYear(), inYear = done.filter(i => i.watchedAt && new Date(i.watchedAt).getFullYear() === yr).length;
-  let html = inYear ? `<button type="button" class="promo wrap" data-act="wrapped"><span class="ico">✨</span><span><b>Sua retrospectiva ${yr} está pronta</b><span>${inYear} título${inYear > 1 ? 's' : ''} no ano. Gere a imagem e poste nos stories.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>` : '';
-  html += `<div class="stats"><div class="stat hl"><b>${done.length}</b><span>assistidos</span></div><div class="stat"><b>${mins ? Math.round(mins / 60) + 'h' : '–'}</b><span>em filmes</span></div><div class="stat"><b>${avg}</b><span>nota média</span></div><div class="stat"><b style="font-size:1.3rem;padding:.3rem 0">${esc(top)}</b><span>seu gênero</span></div></div>`;
+  let html = inYear ? `<button type="button" class="promo wrap" data-act="wrapped"><span class="ico">${ic('spark')}</span><span><b>Sua retrospectiva ${yr} está pronta</b><span>${inYear} título${inYear > 1 ? 's' : ''} no ano. Gere a imagem e poste nos stories.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>` : '';
+  html += `<div class="stats"><div class="stat hl"><b>${done.length}</b><span>assistidos</span></div><div class="stat"><b>${!mins ? '–' : mins < 600 ? fmtRun(mins) : Math.round(mins / 60) + 'h'}</b><span>em filmes</span></div><div class="stat"><b>${avg}</b><span>nota média</span></div><div class="stat"><b style="font-size:1.3rem;padding:.3rem 0">${esc(top)}</b><span>seu gênero</span></div></div>`;
+  const bs = betScore();
+  if (bs.n) html += `<div class="betsum">${ic('target')}<span>Minhas apostas de nota: acertei <b>${bs.hit} de ${bs.n}</b>${bs.near ? ` e quase acertei mais ${bs.near}` : ''}.</span></div>`;
   let cur = '';
   const fmt = new Intl.DateTimeFormat('pt-BR', {month:'long', year:'numeric'});
   const groups = [];
@@ -296,7 +375,7 @@ function renderAc(){
   if (rem.length) html += '<h4>Adicionar</h4>' + rem.map(it => opt(null, `<div class="th">${it.poster ? `<img src="${IMG}w92${esc(it.poster)}" alt="" loading="lazy">` : ph(it, {size:'w92'})}</div><div><b>${hl(it.title, q)}</b><span>${esc(it.kind)}${it.year ? ' · ' + esc(it.year) : ''}</span></div><em>${ic('plus').replace('class="i"', 'class="i" style="width:16px;height:16px"')}</em>`)).join('');
   else if (acLoading) html += '<div class="hint">Procurando títulos…</div>';
   else if (acErr) html += `<div class="hint">${esc(acErr)}</div>`;
-  html += opt(null, `<div class="th">${ic('plus')}</div><div><b>Adicionar “${esc(q)}”</b><span>${IN_CLAUDE ? 'Escrever os detalhes você mesmo' : 'Sem capa, do seu jeito'}</span></div><em></em>`, 'manual');
+  html += opt(null, `<div class="th">${ic('plus')}</div><div><b>Adicionar “${esc(q)}”</b><span>${IN_CLAUDE ? 'Escrever os detalhes você mesmo' : 'Sem capa, do seu jeito'}</span></div>`, 'manual');
   ac.innerHTML = html; ac.hidden = false; $('q').setAttribute('aria-expanded', 'true');
   acIdx = -1; ghost();
 }
@@ -374,6 +453,7 @@ let cur = null, noteT = null;
 function openDetail(obj){
   const existing = obj.id && items.has(obj.id) ? items.get(obj.id) : findByTmdb(obj.tmdb);
   cur = existing || {...obj};
+  if (items.has(cur.id) && !cur.bet && !cur.rating && !cur.betRes && predict(cur)) put(cur, true);  // aposta antes de assistir
   drawDetail();
   if (!$('detail').open) $('detail').showModal();
   if (cur.tmdb && getKey()){
@@ -381,6 +461,8 @@ function openDetail(obj){
     enrich(cur).then(x => {
       if (!x || cur !== mine) return;
       cur.genres = x.genres.length ? x.genres : cur.genres; cur.runtime = x.runtime; cur.seasons = x.seasons;
+      if (x.episodes) cur.eps = x.episodes;
+      if (x.tscore && !cur.tscore) cur.tscore = x.tscore;
       if (!cur.overview && x.overview) cur.overview = x.overview;
       cur._prov = x;
       if (items.has(cur.id)) put(cur, true);
@@ -403,6 +485,7 @@ function drawDetail(keepFocus){
     ${(it.genres || []).length ? `<div class="tags">${it.genres.map(g => `<span>${esc(g)}</span>`).join('')}</div>` : ''}
     ${it.overview ? `<p class="syn" data-act="syn">${esc(it.overview)}</p>` : ''}
     ${prov ? `<div class="prov">${prov}</div>` : ''}
+    ${!has && predict(it) ? `<div class="betline">${ic('target')}Aposto que você daria ${predict(it)}★</div>` : ''}
   </div></div>`;
   if (editable) html += `<div class="r3">
     <label class="fld">Título<input id="dTitle" value="${esc(it.title)}" maxlength="120"></label>
@@ -415,7 +498,9 @@ function drawDetail(keepFocus){
       <button type="button" class="btn out wide" data-add="watching">${ic('eye')}Estou assistindo</button></div>`;
   } else {
     html += `<div class="seg" role="radiogroup" aria-label="Status">${Object.entries(ST).map(([k, l]) => `<button type="button" role="radio" aria-checked="${it.status === k}" data-st="${k}">${ic(ST_ICON[k])}${l}</button>`).join('')}</div>
-    <div class="rate" role="group" aria-label="Sua nota">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-r="${n}" class="${n <= (it.rating || 0) ? 'on' : ''}" aria-label="${n} estrela${n > 1 ? 's' : ''}">${ic('star')}</button>`).join('')}<small>${it.rating ? ['', 'Não gostei', 'Mais ou menos', 'Bom', 'Muito bom', 'Amei'][it.rating] : 'Toque pra dar nota'}</small></div>
+    <div class="rate" role="group" aria-label="Sua nota">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-r="${n}" class="${n <= (it.rating || 0) ? 'on' : ''}" aria-label="${n} estrela${n > 1 ? 's' : ''}">${ic('star')}</button>`).join('')}<small>${it.rating ? RLBL[it.rating] : 'Toque pra dar nota'}</small></div>
+    ${isSeries(it) && it.status === 'watching' ? progHTML(it) : ''}
+    ${betHTML(it)}
     <div class="notebox"><label class="fld">Comentário<textarea id="dNote" maxlength="1000" placeholder="O que você achou?">${esc(it.note || '')}</textarea></label>
     <div class="noterow"><span class="saved" id="noteState">${it.note ? 'Comentário salvo' : ''}</span><button type="button" class="btn primary sm" data-act="save-note" id="noteSave" disabled>${ic('check')}Salvar comentário</button></div></div>
     <div class="dfoot">
@@ -451,16 +536,34 @@ $('detail').addEventListener('click', e => {
     if (!cur.title) return;
     const now = Date.now(), st = add.dataset.add;
     const {_prov, score, why, ai, manual, ...rest} = cur;
-    const it = {...rest, id:newId(), status:st, rating:0, note:'', fav:false, createdAt:now, watchedAt:st === 'done' ? now : null};
-    buzz(); it._prov = _prov; put(it); cur = it; drawDetail();
-    toast(st === 'done' ? 'Adicionado como assistido. Que tal dar uma nota?' : `Adicionado em ${ST[st]}`);
+    const it = {...rest, tscore:rest.tscore || score || 0, id:newId(), status:st, rating:0, note:'', fav:false, createdAt:now, watchedAt:st === 'done' ? now : null};
+    buzz(); it._prov = _prov; put(it); cur = it;
+    if (st === 'done'){ drawDetail(); toast('Adicionado como assistido. Que tal dar uma nota?'); }
+    else { $('detail').close(); toast(`“${it.title}” foi pra ${ST[st]}`, () => del(it.id)); }
     return;
   }
   const s = t.closest('[data-st]');
   if (s){ buzz(); cur.status = s.dataset.st; cur.watchedAt = cur.status === 'done' ? (cur.watchedAt || Date.now()) : null; put(cur); drawDetail(); return; }
   const r = t.closest('[data-r]');
-  if (r){ buzz(); const n = +r.dataset.r; cur.rating = cur.rating === n ? 0 : n; if (cur.rating && cur.status === 'want'){ cur.status = 'done'; cur.watchedAt = Date.now(); } put(cur); drawDetail(); return; }
+  if (r){
+    buzz(); const n = +r.dataset.r; cur.rating = cur.rating === n ? 0 : n;
+    if (cur.rating && cur.status === 'want'){ cur.status = 'done'; cur.watchedAt = Date.now(); }
+    let msg = '';
+    if (cur.rating && cur.bet && !cur.betRes){
+      const d = Math.abs(cur.rating - cur.bet);
+      cur.betRes = d === 0 ? 'hit' : d === 1 ? 'near' : 'miss';
+      msg = {hit:`Acertei! Eu tinha apostado ${cur.bet}★`, near:`Quase! Eu tinha apostado ${cur.bet}★`, miss:`Errei, apostei ${cur.bet}★. Tô aprendendo seu gosto.`}[cur.betRes];
+    }
+    put(cur); drawDetail(); if (msg) toast(msg); return;
+  }
   const a = t.closest('[data-act]')?.dataset.act;
+  if (a === 'ep+'){
+    buzz(); cur.ep = (cur.ep || 0) + 1; cur.epLog = [...(cur.epLog || []), Date.now()].slice(-30);
+    if (cur.eps && cur.ep >= cur.eps){ cur.ep = cur.eps; cur.status = 'done'; cur.watchedAt = Date.now(); put(cur); drawDetail(); toast(`Você terminou “${cur.title}”! Que tal dar uma nota?`); }
+    else { put(cur); drawDetail(); }
+    return;
+  }
+  if (a === 'ep-'){ cur.ep = Math.max(0, (cur.ep || 0) - 1); cur.epLog = (cur.epLog || []).slice(0, -1); put(cur); drawDetail(); return; }
   if (a === 'close') $('detail').close();
   if (a === 'save-note') saveNote();
   if (a === 'syn') t.closest('.syn').classList.toggle('open');
@@ -504,7 +607,7 @@ async function share(it){
 
 /* ================= Escolha por mim ================= */
 const PQ = [
-  ['time', 'Quanto tempo você tem?', [['any', 'Tanto faz'], ['short', 'Até 40 min'], ['movie', 'Um filme'], ['long', 'Filme longo, 2h+'], ['binge', 'Maratona']]],
+  ['time', 'Quanto tempo você tem?', [['any', 'Tanto faz'], ['bed', 'Até eu dormir'], ['short', 'Até 40 min'], ['movie', 'Um filme'], ['long', 'Filme longo, 2h+'], ['binge', 'Maratona']]],
   ['who', 'Com quem?', [['solo', 'Só eu'], ['duo', 'A dois'], ['family', 'Com crianças']]],
   ['mood', 'Qual a vibe?', [['any', 'Tanto faz'], ['laugh', 'Rir'], ['tense', 'Tensão'], ['feel', 'Me emocionar'], ['adv', 'Aventura']]],
   ['src', 'De onde?', [['any', 'Tanto faz'], ['list', 'Da minha lista'], ['new', 'Algo novo']]]
@@ -520,11 +623,12 @@ function drawPickForm(){
   const c = prefs.pick;
   $('pBody').innerHTML = `<div class="grab"></div>
   <div class="shead"><h2>Escolha por mim</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
-  ${PQ.map(([k, label, opts]) => `<div class="q"><b>${label}</b><div class="chips" role="radiogroup" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" class="chip" role="radio" data-k="${k}" data-v="${v}" aria-checked="${c[k] === v}">${l}</button>`).join('')}</div></div>`).join('')}
+  ${PQ.map(([k, label, opts]) => `<div class="q"><b>${label}</b><div class="chips" role="radiogroup" aria-label="${label}">${opts.map(([v, l]) => `<button type="button" class="chip" role="radio" data-k="${k}" data-v="${v}" aria-checked="${c[k] === v}">${l}</button>`).join('')}</div>${k === 'time' && c.time === 'bed' ? `<label class="bedrow">${ic('moon')}Vou dormir às <input type="time" id="bedT" value="${esc(prefs.bed || '23:30')}"><span id="bedInfo">${freeTxt(bedMins())}</span></label>` : ''}</div>`).join('')}
   <button type="button" class="btn hot" data-act="go">${ic('shuffle')}Escolher agora</button>`;
 }
 function scoreList(c){
-  const pool = [...items.values()].filter(i => i.status === 'want' || (c.time === 'binge' && i.status === 'watching'));
+  const pool = [...items.values()].filter(i => i.status === 'want' || (['binge', 'bed'].includes(c.time) && i.status === 'watching'));
+  const av = c.time === 'bed' ? bedMins() : 0;
   const out = [];
   for (const it of pool){
     if (seenPick.has(it.id)) continue;
@@ -533,6 +637,12 @@ function scoreList(c){
     if (c.time === 'short'){ if (ser || (it.runtime && it.runtime <= 45)){ s += 2; why.push(ser ? 'Dá pra ver um episódio' : 'Curtinho'); } else if (it.runtime || !ser && it.kind === 'Filme') continue; }
     if (c.time === 'movie'){ if (ser) continue; if (it.runtime && it.runtime <= 115){ s += 2; why.push(`Dura ${fmtRun(it.runtime)}`); } else if (it.runtime > 130) continue; }
     if (c.time === 'long'){ if (ser) continue; if (it.runtime >= 120){ s += 2; why.push(`Dura ${fmtRun(it.runtime)}`); } else if (it.runtime) continue; }
+    if (c.time === 'bed'){
+      if (ser){ const n = Math.floor(av / (it.runtime || 45)); if (n < 1) continue; s += it.status === 'watching' ? 3 : 1; if (it.status === 'watching') why[0] = 'Você já começou'; why.push(n === 1 ? 'Cabe 1 episódio' : `Cabem ${Math.min(n, 9)} episódios`); }
+      else if (!it.runtime) s -= 1;
+      else if (it.runtime > av) continue;
+      else { s += 2 + (it.runtime > av * .6 ? 1 : 0); why.push(`Acaba às ${endAt(it.runtime)}`); }
+    }
     if (c.time === 'binge'){ if (!ser) continue; s += 2; why.push(it.status === 'watching' ? 'Você já começou' : 'Pra maratonar'); }
     if (c.mood !== 'any'){ const m = MOOD_G[c.mood]; if (g.some(x => m.includes(x))){ s += 3; why.push(g.find(x => m.includes(x))); } else if (g.length) s -= 1; }
     if (c.who === 'family'){ if (g.some(x => ADULT.includes(x))) continue; if (g.includes('Animação') || g.includes('Família') || it.kind === 'Desenho'){ s += 3; why.push('Bom pra crianças'); } else if (!g.length) s -= 0.5; }
@@ -543,12 +653,14 @@ function scoreList(c){
   return out[0] || null;
 }
 function discoverFor(c){
-  const type = ['short', 'binge'].includes(c.time) ? 'tv' : ['movie', 'long'].includes(c.time) ? 'movie' : (Math.random() < .5 ? 'movie' : 'tv');
+  const av = c.time === 'bed' ? bedMins() : 0;
+  const type = ['short', 'binge'].includes(c.time) || (c.time === 'bed' && av < 80) ? 'tv' : ['movie', 'long'].includes(c.time) ? 'movie' : c.time === 'bed' ? (Math.random() < .7 ? 'movie' : 'tv') : (Math.random() < .5 ? 'movie' : 'tv');
   const p = {sort_by:'popularity.desc', 'vote_average.gte':'7', 'vote_count.gte':'300', without_genres:type === 'tv' ? '10767,10763,10764' : ''};
   if (c.mood !== 'any') p.with_genres = MOOD_ID[type][c.mood];
   if (myProv().length){ p.watch_region = 'BR'; p.with_watch_providers = myProv().join('|'); }
   if (c.time === 'movie') p['with_runtime.lte'] = '115';
   if (c.time === 'long') p['with_runtime.gte'] = '120';
+  if (c.time === 'bed'){ p['with_runtime.lte'] = String(type === 'movie' ? av : Math.min(av, 60)); p['with_runtime.gte'] = type === 'movie' ? '70' : '15'; }
   if (c.who === 'family'){
     if (type === 'movie'){ p.certification_country = 'BR'; p['certification.lte'] = '10'; }
     p.with_genres = p.with_genres ? p.with_genres : (type === 'tv' ? '10751|16|10762' : '10751|16');
@@ -558,7 +670,7 @@ function discoverFor(c){
 }
 async function pickNew(c){
   if (IN_CLAUDE){
-    const task = `A pessoa quer UMA sugestão pra assistir agora. Tempo: ${LBL.time[c.time]}. Com quem: ${LBL.who[c.who]}${c.who === 'family' ? ' (precisa ser adequado pra crianças)' : ''}. Vibe: ${LBL.mood[c.mood]}. Use o gosto da lista (notas altas e favoritos) como guia. Evite: ${[...seenPick].slice(-10).join(', ') || 'nada'}.`;
+    const task = `A pessoa quer UMA sugestão pra assistir agora. Tempo: ${c.time === 'bed' ? `até a hora de dormir, ${bedMins()} minutos (se for filme, precisa acabar antes; se for série, diga quantos episódios cabem)` : LBL.time[c.time]}. Com quem: ${LBL.who[c.who]}${c.who === 'family' ? ' (precisa ser adequado pra crianças)' : ''}. Vibe: ${LBL.mood[c.mood]}. Use o gosto da lista (notas altas e favoritos) como guia. Evite: ${[...seenPick].slice(-10).join(', ') || 'nada'}.`;
     const r = (await aiRecs(task, 1))[0];
     if (!r) return null;
     seenPick.add(r.title);
@@ -575,13 +687,27 @@ async function pickNew(c){
   if (r.score) why.push(`Nota ${r.score.toFixed(1).replace('.', ',')} no TMDB`);
   if (c.mood !== 'any'){ const m = r.genres.find(x => MOOD_G[c.mood].includes(x)); if (m) why.push(m); }
   if (c.who === 'family') why.push('Bom pra crianças');
-  if (myProv().length) why.push('Nos seus streamings');
+  if (myProv().length || c.time === 'bed'){
+    try{
+      const x = await enrich(r); r.runtime = x?.runtime || r.runtime;
+      if (c.time === 'bed' && r.runtime){ const av = bedMins(); if (type === 'movie') why.push(`Acaba às ${endAt(r.runtime)}`); else { const n = Math.floor(av / r.runtime); if (n) why.push(n === 1 ? 'Cabe 1 episódio' : `Cabem ${Math.min(n, 9)} episódios`); } }
+      if (myProv().length){ const m = x?.providers.find(p => myProv().includes(p.provider_id)); why.push(m ? 'Na ' + m.provider_name : 'Nos seus streamings'); }
+    }
+    catch(e){ if (myProv().length) why.push('Nos seus streamings'); }
+  }
   return {it:r, why, isNew:true};
 }
 async function doPick(){
   const c = prefs.pick;
+  if (c.time === 'bed' && bedMins() < 20){
+    $('pBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>Hora de dormir</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+    <p class="meta" style="margin:0">Pelo horário que você marcou (${esc(prefs.bed || '23:30')}), não dá tempo de ver nada. Mude o horário ou escolha outro tempo.</p>
+    <div class="addrow"><button type="button" class="btn out wide" data-act="edit">Mudar escolhas</button></div>`;
+    return;
+  }
   $('pBody').innerHTML = `<div class="grab"></div><div class="loading"><span class="spin"></span>Escolhendo…</div>`;
   let res = null, err = '';
+  if (c.time !== 'any' && c.src !== 'new') await fillRuntimes();
   try{
     if (c.src !== 'new'){ res = scoreList(c); if (res) seenPick.add(res.it.id); }
     if (!res && c.src !== 'list'){
@@ -603,6 +729,7 @@ async function doPick(){
   <div class="shead"><span class="meta">Hoje é dia de…</span><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
   <div class="result">${ph(it)}<div><h3>${esc(it.title)}</h3><div class="meta">${esc(meta)}</div>
     <div class="why">${res.why.filter(Boolean).map(w => `<span>${esc(w)}</span>`).join('')}</div>
+    ${(() => { const b = it.bet && !it.rating ? it.bet : predict(it); return b ? `<div class="betline">${ic('target')}Aposto que você vai dar ${b}★</div>` : ''; })()}
     ${it.overview ? `<p class="syn">${esc(it.overview)}</p>` : ''}</div></div>
   <div class="addrow">
     ${res.isNew ? `<button type="button" class="btn hot" data-act="save-new">${ic('plus')}Salvar em Quero ver</button>` : `<button type="button" class="btn hot" data-act="start">${ic('eye')}Vou ver agora</button>`}
@@ -610,12 +737,26 @@ async function doPick(){
     <button type="button" class="btn out wide" data-act="edit">Mudar escolhas</button>
   </div>`;
 }
+// títulos adicionados pela busca ainda não têm duração; busca antes de filtrar por tempo
+async function fillRuntimes(){
+  if (IN_CLAUDE || !getKey()) return;
+  const need = [...items.values()].filter(i => ['want', 'watching'].includes(i.status) && i.tmdb && !i.runtime).slice(0, 24);
+  for (let k = 0; k < need.length; k += 6) await Promise.all(need.slice(k, k + 6).map(i => enrich(i).then(x => {
+    if (!x) return; i.runtime = x.runtime || i.runtime; if (x.genres.length) i.genres = x.genres; if (x.episodes) i.eps = x.episodes; if (x.tscore && !i.tscore) i.tscore = x.tscore; put(i, true);
+  }).catch(() => {})));
+}
+$('pick').addEventListener('input', e => { if (e.target.id === 'bedT' && e.target.value){ prefs.bed = e.target.value; savePrefs(); $('bedInfo').textContent = freeTxt(bedMins()); } });
 function openPick(){ seenPick = new Set(); drawPickForm(); if (!$('pick').open) $('pick').showModal(); }
 $('pick').addEventListener('click', e => {
   if (e.target.closest('[data-act="go"],[data-act="again"]')) buzz();
   if (e.target === $('pick')){ $('pick').close(); return; }
   const chip = e.target.closest('.chip');
-  if (chip){ prefs.pick[chip.dataset.k] = chip.dataset.v; savePrefs(); $$(`.chip[data-k="${chip.dataset.k}"]`, $('pBody')).forEach(x => x.setAttribute('aria-checked', x === chip)); return; }
+  if (chip){
+    prefs.pick[chip.dataset.k] = chip.dataset.v; savePrefs();
+    if (chip.dataset.k === 'time'){ const y = $('pBody').scrollTop; drawPickForm(); $('pBody').scrollTop = y; $('pBody').querySelector(`.chip[data-k="time"][data-v="${chip.dataset.v}"]`)?.focus(); }
+    else $$(`.chip[data-k="${chip.dataset.k}"]`, $('pBody')).forEach(x => x.setAttribute('aria-checked', x === chip));
+    return;
+  }
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'close') $('pick').close();
   if (a === 'go' || a === 'again') doPick();
@@ -624,7 +765,7 @@ $('pick').addEventListener('click', e => {
   if (a === 'start' && lastPick){ const it = lastPick.it; it.status = 'watching'; put(it); $('pick').close(); toast(`Bom programa! “${it.title}” foi pra Assistindo`); }
   if (a === 'save-new' && lastPick){
     const now = Date.now(); const {why, ai, score, ...r} = lastPick.it;
-    put({...r, id:newId(), status:'want', rating:0, note:'', fav:false, createdAt:now, watchedAt:null});
+    put({...r, tscore:score || 0, id:newId(), status:'want', rating:0, note:'', fav:false, createdAt:now, watchedAt:null});
     $('pick').close(); toast(`“${r.title}” foi pra Quero ver`);
   }
 });
@@ -632,21 +773,22 @@ $('pick').addEventListener('click', e => {
 /* ================= Descobrir ================= */
 let discState = {kind:null, data:null, loading:false, err:''};
 const tile = (it, i, shelf) => `<button type="button" class="card" data-disc="${shelf}:${i}">${ph(it, {badge:inList(it) ? `<span class="badge">${ic('check')}Na lista</span>` : ''})}<div class="ct">${esc(it.title)}</div><div class="cm">${esc(it.year || '')}${it.score ? mini(it.score.toFixed(1).replace('.', ',')) : ''}${it.why ? esc(it.why) : ''}</div></button>`;
+const planPromo = () => `<button type="button" class="promo plan" data-act="plan"><span class="ico">${ic('wallet')}</span><span><b>Qual streaming assinar este mês?</b><span>Monto um rodízio pela sua lista “Quero ver” e mostro quanto você economiza.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>`;
 function markDiscover(){ if (discState.data) drawDiscover(); }
 function drawDiscover(){
   const d = $('disc'), s = discState;
   if (s.loading){ d.innerHTML = '<div class="loading"><span class="spin"></span>Procurando boas ideias…</div>'; return; }
-  if (s.err){ d.innerHTML = (IN_CLAUDE ? '' : `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span></button>`) + `<div class="note">${esc(s.err)}</div>`; return; }
+  if (s.err){ d.innerHTML = (IN_CLAUDE || !getKey() ? '' : planPromo()) + (IN_CLAUDE ? '' : `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span></button>`) + `<div class="note">${esc(s.err)}</div>`; return; }
   if (!s.data){
     d.innerHTML = IN_CLAUDE
       ? `<div class="note"><b>Sugestões feitas pelo Claude.</b> Ele olha suas notas, favoritos e comentários e traz títulos que você ainda não tem. Cada pedido usa um pouco do seu limite do Claude.<div class="btns" style="justify-content:flex-start"><button type="button" class="btn dark" data-act="gen">${ic('spark')}Gerar sugestões</button></div></div>`
       : '';
     return;
   }
-  const promo = IN_CLAUDE ? '' : `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>`;
+  const promo = IN_CLAUDE ? '' : planPromo() + `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>`;
   d.innerHTML = promo + s.data.map((sh, si) => sh.list.length ? `<div class="shelf"><h2>${esc(sh.title)}${sh.sub ? `<small>${esc(sh.sub)}</small>` : ''}</h2><div class="hs">${sh.list.map((it, i) => tile(it, i, si)).join('')}</div></div>` : '').join('')
     + (IN_CLAUDE ? `<div class="btns" style="justify-content:flex-start"><button type="button" class="btn out" data-act="gen">${ic('spark')}Gerar outras</button></div>` : '');
-  if (!s.data.some(x => x.list.length)) d.innerHTML = '<div class="note">Não achei nada novo com esse filtro. Tente outro tipo.</div>';
+  if (!s.data.some(x => x.list.length)) d.innerHTML = promo + '<div class="note">Não achei nada novo com esse filtro. Tente outro tipo.</div>';
 }
 async function loadDiscover(force){
   const kind = $('dKind').value;
@@ -672,7 +814,7 @@ async function loadDiscover(force){
       }
       const tType = kind === 'Filme' || kind === 'Documentário' ? 'movie' : kind === 'Série' || kind === 'Anime' ? 'tv' : 'all';
       const tr = await tmdb(`/trending/${tType}/week`);
-      shelves.push({title:'Em alta essa semana', list:(tr.results || []).filter(r => r.media_type !== 'person').map(r => fromTmdb(r, r.media_type || tType)).filter(fit).slice(0, 16)});
+      shelves.push({title:'Em alta essa semana', list:(tr.results || []).filter(r => r.media_type !== 'person' && (r.vote_count || 0) >= 30 && (r.vote_average || 0) >= 6 && !/premiere|making of|behind the scenes/i.test(r.title || r.name || '')).map(r => fromTmdb(r, r.media_type || tType)).filter(fit).slice(0, 16)});
       const [dt, dp] = discoverFor({time:'any', who:'solo', mood:'any'});
       const t2 = kind ? ({Filme:'movie', Documentário:'movie', Série:'tv', Anime:'tv', Desenho:dt}[kind]) : dt;
       const extra = kind === 'Anime' ? {with_genres:'16', with_original_language:'ja'} : kind === 'Desenho' ? {with_genres:'16'} : kind === 'Documentário' ? {with_genres:'99'} : {};
@@ -689,6 +831,7 @@ $('dKind').onchange = () => loadDiscover(!IN_CLAUDE);
 $('disc').addEventListener('click', e => {
   if (e.target.closest('[data-act="gen"]')) return loadDiscover(true);
   if (e.target.closest('[data-act="compat"]')) return askLink();
+  if (e.target.closest('[data-act="plan"]')) return openPlan();
   const b = e.target.closest('[data-disc]'); if (!b) return;
   const [si, i] = b.dataset.disc.split(':').map(Number);
   openDetail(discState.data[si].list[i]);
@@ -818,6 +961,30 @@ async function drawReview(it, withImg){
   brandFooter(ctx);
   return c;
 }
+async function drawPlanImg(P, withImg){
+  const c = document.createElement('canvas'); c.width = CW; c.height = CH; const ctx = c.getContext('2d');
+  bgFor(ctx, ['#0c7c76', '#062a29']);
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  ctx.font = '600 44px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .85; ctx.fillText('Meu rodízio de streaming', 80, 200); ctx.globalAlpha = 1;
+  if (P.months.length > 1){
+    ctx.font = '800 132px Figtree, system-ui, sans-serif'; ctx.fillText(money(P.save), 72, 350);
+    ctx.font = '500 42px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .85; ctx.fillText('de economia, assinando um por mês', 80, 420); ctx.globalAlpha = 1;
+  } else { ctx.font = '800 100px Figtree, system-ui, sans-serif'; ctx.fillText('Só preciso de um', 72, 340); }
+  const logos = await Promise.all(P.months.map(m => withImg && m.p.logo ? loadImg(IMG + 'w154' + m.p.logo) : null));
+  let y = 520;
+  P.months.slice(0, 6).forEach((m, i) => {
+    ctx.fillStyle = 'rgba(255,255,255,.13)'; rr(ctx, 80, y, CW - 160, 170, 30); ctx.fill();
+    if (logos[i]){ ctx.save(); rr(ctx, 110, y + 25, 120, 120, 24); ctx.clip(); ctx.drawImage(logos[i], 110, y + 25, 120, 120); ctx.restore(); }
+    else { ctx.fillStyle = 'rgba(255,255,255,.2)'; rr(ctx, 110, y + 25, 120, 120, 24); ctx.fill(); }
+    ctx.fillStyle = '#fff'; ctx.font = '700 30px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .75;
+    ctx.fillText(MESES[(P.start + i) % 12].toUpperCase(), 270, y + 62); ctx.globalAlpha = 1;
+    ctx.font = '800 50px Figtree, system-ui, sans-serif'; ctx.fillText(m.p.name.length > 22 ? m.p.name.slice(0, 21) + '…' : m.p.name, 270, y + 120);
+    ctx.textAlign = 'right'; ctx.font = '700 40px Figtree, system-ui, sans-serif'; ctx.fillText(`${m.list.length} título${m.list.length > 1 ? 's' : ''}`, CW - 115, y + 105); ctx.textAlign = 'left';
+    y += 195;
+  });
+  brandFooter(ctx);
+  return c;
+}
 async function drawWrapped(year){
   const done = [...items.values()].filter(i => i.status === 'done' && i.watchedAt && new Date(i.watchedAt).getFullYear() === year);
   const c = document.createElement('canvas'); c.width = CW; c.height = CH; const ctx = c.getContext('2d');
@@ -850,9 +1017,10 @@ let storyState = null;
 async function renderStory(){
   const s = storyState;
   $('stBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>${s.kind === 'wrap' ? 'Sua retrospectiva' : 'Compartilhar'}</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div><div class="loading"><span class="spin"></span>Montando a imagem…</div>`;
-  let canvas = await (s.kind === 'wrap' ? drawWrapped(s.year) : drawReview(s.it, true)), url;
+  const draw = img => s.kind === 'wrap' ? drawWrapped(s.year) : s.kind === 'plan' ? drawPlanImg(s.plan, img) : drawReview(s.it, img);
+  let canvas = await draw(true), url;
   try{ url = canvas.toDataURL('image/png'); }
-  catch(e){ canvas = await (s.kind === 'wrap' ? drawWrapped(s.year) : drawReview(s.it, false)); url = canvas.toDataURL('image/png'); }
+  catch(e){ canvas = await draw(false); url = canvas.toDataURL('image/png'); }
   s.canvas = canvas;
   $('stBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>${s.kind === 'wrap' ? 'Sua retrospectiva' : 'Compartilhar'}</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
   <img class="storyimg" src="${url}" alt="Imagem pra compartilhar">
@@ -865,13 +1033,14 @@ $('story').addEventListener('click', async e => {
   const a = e.target.closest('[data-act]')?.dataset.act; const s = storyState;
   if (a === 'close') $('story').close();
   if (a === 'share-txt'){
-    if (s.kind === 'wrap') { const t = `Minha retrospectiva ${s.year} no Assisti! 🎬${appUrl() ? '\n' + appUrl() : ''}`; try{ await navigator.clipboard.writeText(t); toast('Texto copiado'); }catch(err){ toast('Não deu pra copiar'); } }
+    if (s.kind === 'plan'){ const P = s.plan; const t = `Meu rodízio de streaming no Assisti!\n${P.months.map((m, i) => `${MESES[(P.start + i) % 12]}: ${m.p.name} (${m.list.length} título${m.list.length > 1 ? 's' : ''})`).join('\n')}${P.months.length > 1 ? `\nEconomia: ${money(P.save)}` : ''}${appUrl() ? '\n' + appUrl() : ''}`; try{ await navigator.clipboard.writeText(t); toast('Texto copiado'); }catch(err){ toast('Não deu pra copiar'); } }
+    else if (s.kind === 'wrap') { const t = `Minha retrospectiva ${s.year} no Assisti! 🎬${appUrl() ? '\n' + appUrl() : ''}`; try{ await navigator.clipboard.writeText(t); toast('Texto copiado'); }catch(err){ toast('Não deu pra copiar'); } }
     else share(s.it);
   }
   if (a === 'share-img'){
     buzz();
     const blob = await new Promise(r => s.canvas.toBlob(r, 'image/png'));
-    const name = s.kind === 'wrap' ? `assisti-retrospectiva-${s.year}.png` : `assisti-${norm(s.it.title).replace(/[^a-z0-9]+/g, '-')}.png`;
+    const name = s.kind === 'plan' ? 'assisti-rodizio-streaming.png' : s.kind === 'wrap' ? `assisti-retrospectiva-${s.year}.png` : `assisti-${norm(s.it.title).replace(/[^a-z0-9]+/g, '-')}.png`;
     const file = new File([blob], name, {type:'image/png'});
     try{
       if (navigator.canShare?.({files:[file]})){ await navigator.share({files:[file], text:appUrl()}); return; }
@@ -983,10 +1152,112 @@ async function loadProvList(){
   if (provList) return provList;
   const d = await tmdb('/watch/providers/movie', {watch_region:'BR'});
   const seen = new Set();
-  provList = (d.results || []).sort((a, b) => (a.display_priorities?.BR ?? 99) - (b.display_priorities?.BR ?? 99)).filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }).slice(0, 16);
+  const notSub = /store|amazon video|google play|justwatch|youtube|microsoft|rakuten|sky store|curiosity/i;
+  provList = (d.results || []).filter(p => !notSub.test(p.provider_name)).sort((a, b) => (a.display_priorities?.BR ?? 99) - (b.display_priorities?.BR ?? 99)).filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }).slice(0, 16);
   return provList;
 }
 const myProv = () => prefs.myProv || [];
+
+/* ================= qual streaming assinar (rodízio) ================= */
+// preço do plano mais barato de cada serviço no Brasil, aproximado (dez/2026)
+const PRICES = [[/^netflix/, 20.90], [/prime video|^amazon prime/, 19.90], [/^disney/, 27.99], [/^(hbo )?max$/, 29.90], [/^globoplay/, 22.90], [/^apple tv/, 29.90], [/^paramount/, 34.90], [/^crunchyroll/, 19.90], [/^mubi/, 34.90], [/^looke/, 16.90]];
+const priceOf = name => { const b = provBase(name); return PRICES.find(([r]) => r.test(b))?.[1] || 0; };
+const PCK = 'assisti.provcache.v1';
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+let planData = null;
+const tKey = it => it.tmdb.type + it.tmdb.id;
+async function buildPlan(progress){
+  const pool = [...items.values()].filter(i => ['want', 'watching'].includes(i.status) && i.tmdb);
+  const cache = readJSON(PCK, {}), now = Date.now();
+  const todo = pool.filter(i => !(cache[tKey(i)]?.t > now - 3 * DAY));
+  let done = pool.length - todo.length; progress(done, pool.length);
+  for (let k = 0; k < todo.length; k += 6){
+    await Promise.all(todo.slice(k, k + 6).map(i => enrich(i).then(x => {
+      if (x) cache[tKey(i)] = {t:now, p:x.providers.map(p => [p.provider_id, p.provider_name, p.logo_path, p._free ? 1 : 0]), r:x.runtime || 0, e:x.episodes || 0};
+    }).catch(() => {})));
+    done = Math.min(pool.length, done + 6); progress(done, pool.length);
+  }
+  for (const [k, v] of Object.entries(cache)) if (v.t < now - 7 * DAY) delete cache[k];
+  writeJSON(PCK, cache);
+  const prov = new Map(), free = new Map(), none = [], unknown = [];
+  const mins = it => { const c = cache[tKey(it)] || {}; const r = c.r || it.runtime || 0; if (!isSeries(it)) return r; const left = Math.max(0, (c.e || it.eps || 0) - (it.ep || 0)); return r * left; };
+  for (const it of pool){
+    const c = cache[tKey(it)];
+    if (!c){ unknown.push(it); continue; }
+    const paid = c.p.filter(p => !p[3]), fr = c.p.filter(p => p[3]);
+    if (!c.p.length){ none.push(it); continue; }
+    if (!paid.length){ const f = fr[0]; if (!free.has(f[0])) free.set(f[0], {name:f[1], list:[]}); free.get(f[0]).list.push(it); continue; }
+    for (const [id, name, logo] of paid){
+      if (!prov.has(id)) prov.set(id, {id, name, logo, price:priceOf(name), list:[]});
+      prov.get(id).list.push(it);
+    }
+  }
+  // guloso: a cada mês, o serviço que libera mais títulos (série em andamento vale mais)
+  const left = new Set([...prov.values()].flatMap(p => p.list.map(i => i.id)));
+  const months = [];
+  while (left.size && months.length < 6){
+    let best = null, bs = 0;
+    for (const p of prov.values()){
+      const got = p.list.filter(i => left.has(i.id));
+      const sc = got.reduce((s, i) => s + (i.status === 'watching' ? 1.5 : 1), 0) - (p.price || 25) / 100;
+      if (got.length && sc > bs){ best = p; bs = sc; }
+    }
+    if (!best) break;
+    const got = best.list.filter(i => left.has(i.id)); got.forEach(i => left.delete(i.id));
+    months.push({p:best, list:got, mins:got.reduce((s, i) => s + mins(i), 0)});
+  }
+  const priced = months.filter(m => m.p.price);
+  const sum = priced.reduce((s, m) => s + m.p.price, 0);
+  const all = [...prov.values()].filter(p => p.price);
+  return {pool:pool.length, months, free:[...free.values()], none, unknown, sum, save:sum * (priced.length - 1), allSum:all.reduce((s, p) => s + p.price, 0), allN:all.length, start:new Date().getMonth()};
+}
+function planHead(){ return `<div class="grab"></div><div class="shead"><h2>Qual streaming assinar?</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>`; }
+function drawPlan(){
+  const P = planData, b = $('plBody');
+  if (!P.months.length){
+    b.innerHTML = planHead() + `<p class="meta" style="margin:0">${P.free.length ? 'Os títulos da sua lista que estão em streaming estão de graça. Não precisa assinar nada!' : 'Nenhum título da sua lista “Quero ver” está nos streamings por assinatura agora.'}</p>${planExtras(P)}`;
+    return;
+  }
+  const mine = myProv();
+  const head = P.months.length > 1
+    ? `<div class="save"><span>No rodízio você economiza</span><b>${money(P.save)}</b><span>Assinando os ${P.months.length} juntos por ${P.months.length} meses, você pagaria ${money(P.sum * P.months.length)}. Um por mês, paga ${money(P.sum)}.</span></div>`
+    : `<div class="save"><span>Você só precisa de um</span><b>${esc(P.months[0].p.name)}</b><span>Todos os títulos da sua lista que estão em streaming por assinatura estão lá.</span></div>`;
+  b.innerHTML = planHead() + `<p class="meta" style="margin:0">Assine um serviço por mês, veja o que tem lá e cancele antes de renovar. Montei a ordem pela sua lista “Quero ver”.</p>${head}
+  <div class="plist">${P.months.map((m, i) => `<div class="month-p">${m.p.logo ? `<img src="${IMG}w92${esc(m.p.logo)}" alt="">` : '<span class="nologo"></span>'}<div>
+    <div class="mh">${i === 0 ? 'Este mês' : 'Mês ' + (i + 1)} · ${MESES[(P.start + i) % 12]}</div>
+    <b>${esc(m.p.name)}${mine.includes(m.p.id) ? '<span class="tagmine">você assina</span>' : ''}</b>
+    <div class="meta">${m.p.price ? money(m.p.price) + ' · ' : ''}${m.list.length} título${m.list.length > 1 ? 's' : ''}${m.mins ? ` · ~${m.mins < 90 ? fmtRun(Math.round(m.mins)) : Math.round(m.mins / 60) + 'h'} pra ver` : ''}</div>
+    <div class="mp">${m.list.slice(0, 6).map(it => ph(it, {size:'w92'})).join('')}</div>
+    ${m.mins > 45 * 60 ? '<div class="meta" style="margin-top:6px">É bastante coisa: talvez valha ficar 2 meses.</div>' : ''}
+  </div></div>`).join('')}</div>${planExtras(P)}
+  <p class="meta" style="margin:0;font-size:.8rem">Preços do plano mais barato de cada serviço, aproximados (dez/2026). Confira no site antes de assinar.</p>
+  <div class="addrow"><button type="button" class="btn hot" data-act="plan-share">${ic('share')}Compartilhar</button><button type="button" class="btn out" data-act="plan-redo">Atualizar</button></div>`;
+}
+function planExtras(P){
+  const names = l => l.slice(0, 4).map(i => '“' + esc(i.title) + '”').join(', ') + (l.length > 4 ? ` e mais ${l.length - 4}` : '');
+  let h = P.free.map(f => `<div class="pextra"><b>De graça no ${esc(f.name)}:</b> ${names(f.list)}</div>`).join('');
+  if (P.none.length) h += `<div class="pextra"><b>Fora dos streamings agora:</b> ${names(P.none)}. Só pra alugar ou ainda não chegou.</div>`;
+  return h;
+}
+async function openPlan(){
+  $('plBody').innerHTML = planHead() + `<div class="loading"><span class="spin"></span><span id="plProg">Vendo onde estão seus títulos…</span></div>`;
+  if (!$('plan').open) $('plan').showModal();
+  if (![...items.values()].some(i => ['want', 'watching'].includes(i.status) && i.tmdb)){
+    $('plBody').innerHTML = planHead() + `<p class="meta" style="margin:0">Adicione alguns títulos em “Quero ver” e eu monto o melhor rodízio de streaming pra você.</p>`;
+    return;
+  }
+  try{
+    planData = await buildPlan((d, n) => { const e = $('plProg'); if (e) e.textContent = `Vendo onde estão seus títulos… ${d} de ${n}`; });
+    drawPlan();
+  }catch(e){ $('plBody').innerHTML = planHead() + `<p class="meta">${esc(tmdbErr(e))}</p>`; }
+}
+$('plan').addEventListener('click', e => {
+  if (e.target === $('plan')) return $('plan').close();
+  const a = e.target.closest('[data-act]')?.dataset.act;
+  if (a === 'close') $('plan').close();
+  if (a === 'plan-redo'){ writeJSON(PCK, {}); openPlan(); }
+  if (a === 'plan-share' && planData){ $('plan').close(); openStory({kind:'plan', plan:planData}); }
+});
 
 /* ================= nuvem: login com Google e sincronização ================= */
 let cloudUser = null, cloudUnsub = null, cloudProfile = null, cloudState = '';
@@ -1154,14 +1425,14 @@ function openSettings(){
   ${IN_CLAUDE ? `<div class="note" id="syncNote">${esc(syncText)}</div>` : `
   <div class="q"><b>Sua conta</b><div class="q" id="acct">${accountHTML()}</div></div>
   <div class="q"><b>Tema</b><div class="seg" role="radiogroup" aria-label="Tema">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']].map(([v, l]) => `<button type="button" role="radio" data-theme-v="${v}" aria-checked="${prefs.theme === v}">${l}</button>`).join('')}</div></div>
-  <div class="q"><b>Chave da API do TMDB</b>
-    ${fixed ? '<p class="meta" style="margin:0">Já vem configurada no app. Nada a fazer aqui.</p>' : `<label class="fld"><span class="sr">Chave</span><input id="keyIn" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave (API Key)" value="${esc(getKey())}"></label>
+  ${fixed ? '' : `<div class="q"><b>Chave da API do TMDB</b>
+    ${`<label class="fld"><span class="sr">Chave</span><input id="keyIn" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave (API Key)" value="${esc(getKey())}"></label>
     <p class="meta" style="margin:0">Crie de graça em themoviedb.org → Configurações → API. Fica salva só neste aparelho.</p>
     <button type="button" class="btn dark" data-act="key" style="align-self:flex-start">Salvar chave</button>`}
-  </div>
+  </div>`}
   ${getKey() ? `<div class="q"><b>Meus streamings</b><p class="meta" style="margin:0">Marque os que você assina. O Escolha por mim e o Descobrir passam a sugerir o que dá pra ver neles.</p><div class="provs" id="provs"><div class="loading"><span class="spin"></span></div></div></div>` : ''}
   <div class="q"><b>Combina comigo?</b><p class="meta" style="margin:0">Crie um link pra descobrir a compatibilidade de gosto com alguém.</p><button type="button" class="btn out" data-act="compat" style="align-self:flex-start">${ic('heart')}Criar meu link</button></div>
-  <div class="q"><b>Backup</b><p class="meta" style="margin:0">Sua lista fica só neste aparelho. Baixe um backup pra não perder ou pra passar pra outro.</p>
+  <div class="q"><b>Backup</b><p class="meta" style="margin:0">${cloudUser ? 'Sua lista já está salva na nuvem. O backup é uma cópia extra, num arquivo.' : 'Sem entrar com o Google, a lista fica só neste aparelho. Baixe um backup pra não perder.'}</p>
     <div class="addrow"><button type="button" class="btn out" data-act="exp">Baixar backup</button><button type="button" class="btn out" data-act="imp">Restaurar backup</button></div>
     <input type="file" id="impFile" accept="application/json,.json" hidden></div>
   <p class="meta" style="margin:0;font-size:.8rem">Este app usa a API do TMDB, mas não é endossado nem certificado pelo TMDB. Dados de onde assistir: JustWatch.</p>`}`;
