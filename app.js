@@ -478,7 +478,9 @@ $('detail').addEventListener('input', e => {
 function saveNote(){
   if (!items.has(cur?.id) || !$('dNote')) return;
   cur.note = $('dNote').value.trim(); put(cur, true); buzz();
-  $('noteSave').disabled = true; $('noteState').textContent = cur.note ? 'Comentário salvo ✓' : 'Comentário apagado';
+  const msg = cur.note ? 'Comentário salvo ✓' : 'Comentário apagado';
+  $('detail').close();   // salva e volta pra tela anterior
+  toast(msg);
 }
 $('detail').addEventListener('keydown', e => { if (e.target.id === 'dNote' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); saveNote(); } });
 $('detail').addEventListener('change', e => { if (e.target.id === 'dKindSel' && items.has(cur?.id)){ readEditable(); put(cur, true); } });
@@ -1109,7 +1111,12 @@ addEventListener('claude:export', e => e.detail.setRows('#out', filtered().map(i
 let syncText = 'Conectando à sua conta…';
 items = new Map(readJSON(LKEY, []).filter(x => x && x.id).map(x => [x.id, x]));
 checkHash(); renderList(); setView(['list', 'discover', 'history'].includes(prefs.view) ? prefs.view : 'list'); renderAll();
-if (!IN_CLAUDE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!IN_CLAUDE && 'serviceWorker' in navigator && location.protocol === 'https:'){
+  // quando sai versão nova, o app recarrega sozinho uma vez
+  const hadCtrl = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl && !reloaded){ reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => r.update()).catch(() => {});
+}
 if (IN_CLAUDE){
   const slow = setTimeout(() => { if (!col) syncText = 'Funcionando sem conta: a lista fica salva só neste aparelho.'; }, 10000);
   (async () => {

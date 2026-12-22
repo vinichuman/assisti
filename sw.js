@@ -1,9 +1,9 @@
 // Deixa o Assisti abrir sem internet e guarda as capas já vistas.
-const VERSION = 'assisti-v8';
+const VERSION = 'assisti-v10';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, {cache:'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -34,7 +34,8 @@ self.addEventListener('fetch', e => {
 
   // Arquivos do app: tenta a internet (pra pegar atualizações), cai na cópia guardada
   if (url.origin === location.origin) {
-    e.respondWith(fetch(req).then(res => {
+    // sempre confere com o servidor se há versão nova (não usa cópia velha do navegador)
+    e.respondWith(fetch(req, {cache:'no-cache'}).then(res => {
       if (res.ok) caches.open(VERSION).then(c => c.put(req, res.clone()));
       return res;
     }).catch(() => caches.match(req).then(r => r || caches.match('index.html'))));
