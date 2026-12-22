@@ -76,6 +76,8 @@ function fromTmdb(r, type){
   return {title:r.title || r.name || '', year:(r.release_date || r.first_air_date || '').slice(0, 4), kind:kindOf(r, type),
     poster:r.poster_path || '', overview:r.overview || '', genres:genreNames(r.genre_ids), score:r.vote_average || 0, tmdb:{id:r.id, type}};
 }
+// "Netflix Standard with Ads", "HBO Max Amazon Channel" etc. contam como o mesmo serviço
+const provBase = n => norm(n).replace(/\s+(amazon channel|apple tv channel|roku premium channel|standard with ads|basic with ads|with ads|com anuncios|standard|basic|premium)$/, '').replace(/\s+(amazon channel|apple tv channel)$/, '').trim();
 const provCache = new Map();
 async function enrich(obj){
   if (!obj.tmdb || !getKey()) return null;
@@ -89,7 +91,7 @@ async function enrich(obj){
     runtime: obj.tmdb.type === 'movie' ? (d.runtime || 0) : (d.episode_run_time?.[0] || d.last_episode_to_air?.runtime || 0),
     seasons: d.number_of_seasons || 0,
     overview: d.overview || '',
-    providers: [...(br.flatrate || []), ...(br.free || []), ...(br.ads || [])].filter(p => !seen.has(p.provider_id) && seen.add(p.provider_id)),
+    providers: [...(br.flatrate || []), ...(br.free || []), ...(br.ads || [])].filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }),
     rentOnly: !br.flatrate && !!(br.rent || br.buy)
   };
   provCache.set(k, out);
@@ -235,7 +237,9 @@ function renderHistory(){
   const mins = done.filter(i => i.kind !== 'Série' && i.kind !== 'Anime' && i.runtime).reduce((s, i) => s + i.runtime, 0);
   const gc = {}; done.forEach(i => (i.genres || []).forEach(g => gc[g] = (gc[g] || 0) + (i.rating || 3)));
   const top = Object.entries(gc).sort((a, b) => b[1] - a[1])[0]?.[0] || '–';
-  let html = `<div class="stats"><div class="stat hl"><b>${done.length}</b><span>assistidos</span></div><div class="stat"><b>${mins ? Math.round(mins / 60) + 'h' : '–'}</b><span>em filmes</span></div><div class="stat"><b>${avg}</b><span>nota média</span></div><div class="stat"><b style="font-size:1.3rem;padding:.3rem 0">${esc(top)}</b><span>seu gênero</span></div></div>`;
+  const yr = new Date().getFullYear(), inYear = done.filter(i => i.watchedAt && new Date(i.watchedAt).getFullYear() === yr).length;
+  let html = inYear ? `<button type="button" class="promo wrap" data-act="wrapped"><span class="ico">✨</span><span><b>Sua retrospectiva ${yr} está pronta</b><span>${inYear} título${inYear > 1 ? 's' : ''} no ano. Gere a imagem e poste nos stories.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>` : '';
+  html += `<div class="stats"><div class="stat hl"><b>${done.length}</b><span>assistidos</span></div><div class="stat"><b>${mins ? Math.round(mins / 60) + 'h' : '–'}</b><span>em filmes</span></div><div class="stat"><b>${avg}</b><span>nota média</span></div><div class="stat"><b style="font-size:1.3rem;padding:.3rem 0">${esc(top)}</b><span>seu gênero</span></div></div>`;
   let cur = '';
   const fmt = new Intl.DateTimeFormat('pt-BR', {month:'long', year:'numeric'});
   const groups = [];
@@ -247,6 +251,7 @@ function renderHistory(){
   html += groups.map(g => `<div class="month">${esc(g.m[0].toUpperCase() + g.m.slice(1))}</div><div class="rows">${g.list.map(it => `<button type="button" class="rowi" data-open="${esc(it.id)}">${ph(it, {size:'w92'})}<div><b>${esc(it.title)}</b><span>${esc(it.kind)}${it.year ? ' · ' + esc(it.year) : ''}${it.note ? ' · “' + esc(it.note.slice(0, 60)) + (it.note.length > 60 ? '…' : '') + '”' : ''}</span></div>${it.rating ? mini(it.rating) : '<span class="stp">sem nota</span>'}</button>`).join('')}</div>`).join('');
   h.innerHTML = html;
 }
+$('hist').addEventListener('click', e => { if (e.target.closest('[data-act="wrapped"]')) openStory({kind:'wrap', year:new Date().getFullYear()}); });
 function renderAll(){
   renderList();
   if (view === 'history') renderHistory();
@@ -254,7 +259,7 @@ function renderAll(){
 }
 function setView(v){
   view = v; prefs.view = v; savePrefs();
-  $$('[data-view]').forEach(b => b.closest('nav') && (b.getAttribute('data-view') === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  $$('nav button[data-view]').forEach(b => b.getAttribute('data-view') === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   for (const s of ['list', 'discover', 'history']) $('v-' + s).hidden = s !== v;
   if (v === 'history') renderHistory();
   if (v === 'discover') loadDiscover();
@@ -385,7 +390,8 @@ function drawDetail(keepFocus){
   const it = cur, has = items.has(it.id);
   const metaBits = [it.year, it.kind, it.tmdb?.type === 'tv' ? (it.seasons ? `${it.seasons} temporada${it.seasons > 1 ? 's' : ''}` : '') : fmtRun(it.runtime), it.tmdb?.type === 'tv' && it.runtime ? `episódios de ${fmtRun(it.runtime)}` : ''].filter(Boolean);
   const p = it._prov;
-  const prov = p ? (p.providers.length ? `<span>Onde assistir:</span>${p.providers.slice(0, 6).map(x => `<img src="${IMG}w92${esc(x.logo_path)}" alt="${esc(x.provider_name)}" title="${esc(x.provider_name)}">`).join('')}` : `<span>${p.rentOnly ? 'No Brasil, só pra alugar ou comprar.' : 'Não está em streaming no Brasil agora.'}</span>`) : '';
+  const mineP = p ? p.providers.filter(x => myProv().includes(x.provider_id)) : [];
+  const prov = p ? (p.providers.length ? `<span>Onde assistir:</span>${[...mineP, ...p.providers.filter(x => !mineP.includes(x))].slice(0, 6).map(x => `<img src="${IMG}w92${esc(x.logo_path)}" alt="${esc(x.provider_name)}" title="${esc(x.provider_name)}"${mineP.includes(x) ? ' class="mine"' : ''}>`).join('')}${mineP.length ? '<span class="tagmine">Você assina</span>' : ''}` : `<span>${p.rentOnly ? 'No Brasil, só pra alugar ou comprar.' : 'Não está em streaming no Brasil agora.'}</span>`) : '';
   const editable = !it.tmdb;
   let html = `<div class="grab"></div>
   <div class="shead"><span class="meta">${has ? 'Na sua lista' : 'Adicionar à lista'}</span><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
@@ -408,13 +414,14 @@ function drawDetail(keepFocus){
   } else {
     html += `<div class="seg" role="radiogroup" aria-label="Status">${Object.entries(ST).map(([k, l]) => `<button type="button" role="radio" aria-checked="${it.status === k}" data-st="${k}">${ic(ST_ICON[k])}${l}</button>`).join('')}</div>
     <div class="rate" role="group" aria-label="Sua nota">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-r="${n}" class="${n <= (it.rating || 0) ? 'on' : ''}" aria-label="${n} estrela${n > 1 ? 's' : ''}">${ic('star')}</button>`).join('')}<small>${it.rating ? ['', 'Não gostei', 'Mais ou menos', 'Bom', 'Muito bom', 'Amei'][it.rating] : 'Toque pra dar nota'}</small></div>
-    <label class="fld">Comentário<textarea id="dNote" maxlength="1000" placeholder="O que você achou?">${esc(it.note || '')}</textarea></label>
+    <div class="notebox"><label class="fld">Comentário<textarea id="dNote" maxlength="1000" placeholder="O que você achou?">${esc(it.note || '')}</textarea></label>
+    <div class="noterow"><span class="saved" id="noteState">${it.note ? 'Comentário salvo' : ''}</span><button type="button" class="btn primary sm" data-act="save-note" id="noteSave" disabled>${ic('check')}Salvar comentário</button></div></div>
     <div class="dfoot">
       <div><button type="button" class="tbtn ${it.fav ? 'on' : ''}" data-act="fav" aria-pressed="${!!it.fav}">${ic('heart')}${it.fav ? 'Favorito' : 'Favoritar'}</button>
       <button type="button" class="tbtn" data-act="share">${ic('share')}Compartilhar</button></div>
       <button type="button" class="tbtn danger" data-act="del">${ic('trash')}Excluir</button>
     </div>
-    <span class="saved">${it.watchedAt && it.status === 'done' ? 'Assistido em ' + new Date(it.watchedAt).toLocaleDateString('pt-BR') + ' · ' : ''}Salvo automaticamente</span>`;
+    <span class="saved">${it.watchedAt && it.status === 'done' ? 'Assistido em ' + new Date(it.watchedAt).toLocaleDateString('pt-BR') + ' · ' : ''}Status, nota e favorito salvam na hora</span>`;
   }
   const active = keepFocus && document.activeElement?.id;
   const oldTop = keepFocus && $('dBody').querySelector('.dtop');
@@ -453,23 +460,38 @@ $('detail').addEventListener('click', e => {
   if (r){ buzz(); const n = +r.dataset.r; cur.rating = cur.rating === n ? 0 : n; if (cur.rating && cur.status === 'want'){ cur.status = 'done'; cur.watchedAt = Date.now(); } put(cur); drawDetail(); return; }
   const a = t.closest('[data-act]')?.dataset.act;
   if (a === 'close') $('detail').close();
+  if (a === 'save-note') saveNote();
   if (a === 'syn') t.closest('.syn').classList.toggle('open');
   if (a === 'fav'){ buzz(); cur.fav = !cur.fav; put(cur); drawDetail(); }
   if (a === 'del'){ const it = cur; $('detail').close(); del(it.id); toast(`“${it.title}” saiu da lista`, () => put(it)); }
-  if (a === 'share') share(cur);
+  if (a === 'share') openStory({kind:'review', it:cur});
 });
 $('detail').addEventListener('input', e => {
   if (!items.has(cur?.id)) return;
-  if (e.target.id === 'dNote'){ clearTimeout(noteT); noteT = setTimeout(() => { cur.note = e.target.value.trim(); put(cur, true); }, 500); }
+  if (e.target.id === 'dNote'){
+    const dirty = e.target.value.trim() !== (cur.note || '');
+    $('noteSave').disabled = !dirty;
+    $('noteState').textContent = dirty ? 'Não salvo' : (cur.note ? 'Comentário salvo' : '');
+  }
   if (['dTitle', 'dYear'].includes(e.target.id)){ clearTimeout(noteT); noteT = setTimeout(() => { readEditable(); put(cur, true); }, 500); }
 });
+function saveNote(){
+  if (!items.has(cur?.id) || !$('dNote')) return;
+  cur.note = $('dNote').value.trim(); put(cur, true); buzz();
+  $('noteSave').disabled = true; $('noteState').textContent = cur.note ? 'Comentário salvo ✓' : 'Comentário apagado';
+}
+$('detail').addEventListener('keydown', e => { if (e.target.id === 'dNote' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)){ e.preventDefault(); saveNote(); } });
 $('detail').addEventListener('change', e => { if (e.target.id === 'dKindSel' && items.has(cur?.id)){ readEditable(); put(cur, true); } });
 $('detail').addEventListener('close', () => {
-  if (cur && items.has(cur.id) && $('dNote')){ clearTimeout(noteT); const v = $('dNote').value.trim(); readEditable(); if (v !== (cur.note || '') || $('dTitle')){ cur.note = v; put(cur, true); } }
+  if (cur && items.has(cur.id) && $('dTitle')){ clearTimeout(noteT); readEditable(); put(cur, true); }
+  if (cur && items.has(cur.id) && $('dNote')){
+    const v = $('dNote').value.trim(), it = cur;
+    if (v !== (it.note || '')) toast('Seu comentário não foi salvo', () => { it.note = v; put(it); toast('Comentário salvo ✓'); }, 'Salvar');
+  }
   renderAll();
 });
 async function share(it){
-  const text = `${it.kind === 'Filme' ? '🎬' : '📺'} ${it.title}${it.year ? ' (' + it.year + ')' : ''}\n${it.rating ? '★'.repeat(it.rating) + '☆'.repeat(5 - it.rating) + '\n' : ''}${it.note ? '“' + it.note + '”\n' : ''}— ${ST[it.status]}, no meu Assisti${IN_CLAUDE ? '' : '\n' + location.href.split('#')[0].split('?')[0]}`;
+  const text = `${it.kind === 'Filme' ? '🎬' : '📺'} ${it.title}${it.year ? ' (' + it.year + ')' : ''}\n${it.rating ? '★'.repeat(it.rating) + '☆'.repeat(5 - it.rating) + '\n' : ''}${it.note ? '“' + it.note + '”\n' : ''}— ${ST[it.status]}, no meu Assisti!${IN_CLAUDE ? '' : '\n' + location.href.split('#')[0].split('?')[0]}`;
   try{
     if (!IN_CLAUDE && navigator.share){ await navigator.share({text}); return; }
     await navigator.clipboard.writeText(text); toast('Copiado. É só colar no WhatsApp ou Instagram.');
@@ -520,6 +542,7 @@ function discoverFor(c){
   const type = ['short', 'binge'].includes(c.time) ? 'tv' : ['movie', 'long'].includes(c.time) ? 'movie' : (Math.random() < .5 ? 'movie' : 'tv');
   const p = {sort_by:'popularity.desc', 'vote_average.gte':'7', 'vote_count.gte':'300', without_genres:type === 'tv' ? '10767,10763,10764' : ''};
   if (c.mood !== 'any') p.with_genres = MOOD_ID[type][c.mood];
+  if (myProv().length){ p.watch_region = 'BR'; p.with_watch_providers = myProv().join('|'); }
   if (c.time === 'movie') p['with_runtime.lte'] = '115';
   if (c.time === 'long') p['with_runtime.gte'] = '120';
   if (c.who === 'family'){
@@ -548,6 +571,7 @@ async function pickNew(c){
   if (r.score) why.push(`Nota ${r.score.toFixed(1).replace('.', ',')} no TMDB`);
   if (c.mood !== 'any'){ const m = r.genres.find(x => MOOD_G[c.mood].includes(x)); if (m) why.push(m); }
   if (c.who === 'family') why.push('Bom pra crianças');
+  if (myProv().length) why.push('Nos seus streamings');
   return {it:r, why, isNew:true};
 }
 async function doPick(){
@@ -608,14 +632,15 @@ function markDiscover(){ if (discState.data) drawDiscover(); }
 function drawDiscover(){
   const d = $('disc'), s = discState;
   if (s.loading){ d.innerHTML = '<div class="loading"><span class="spin"></span>Procurando boas ideias…</div>'; return; }
-  if (s.err){ d.innerHTML = `<div class="note">${esc(s.err)}</div>`; return; }
+  if (s.err){ d.innerHTML = (IN_CLAUDE ? '' : `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span></button>`) + `<div class="note">${esc(s.err)}</div>`; return; }
   if (!s.data){
     d.innerHTML = IN_CLAUDE
       ? `<div class="note"><b>Sugestões feitas pelo Claude.</b> Ele olha suas notas, favoritos e comentários e traz títulos que você ainda não tem. Cada pedido usa um pouco do seu limite do Claude.<div class="btns" style="justify-content:flex-start"><button type="button" class="btn dark" data-act="gen">${ic('spark')}Gerar sugestões</button></div></div>`
       : '';
     return;
   }
-  d.innerHTML = s.data.map((sh, si) => sh.list.length ? `<div class="shelf"><h2>${esc(sh.title)}${sh.sub ? `<small>${esc(sh.sub)}</small>` : ''}</h2><div class="hs">${sh.list.map((it, i) => tile(it, i, si)).join('')}</div></div>` : '').join('')
+  const promo = IN_CLAUDE ? '' : `<button type="button" class="promo match" data-act="compat"><span class="ico">${ic('heart')}</span><span><b>Combina comigo?</b><span>Mande um link e descubra a compatibilidade de gosto com quem você quiser.</span></span>${ic('chev').replace('class="i"', 'class="i chev"')}</button>`;
+  d.innerHTML = promo + s.data.map((sh, si) => sh.list.length ? `<div class="shelf"><h2>${esc(sh.title)}${sh.sub ? `<small>${esc(sh.sub)}</small>` : ''}</h2><div class="hs">${sh.list.map((it, i) => tile(it, i, si)).join('')}</div></div>` : '').join('')
     + (IN_CLAUDE ? `<div class="btns" style="justify-content:flex-start"><button type="button" class="btn out" data-act="gen">${ic('spark')}Gerar outras</button></div>` : '');
   if (!s.data.some(x => x.list.length)) d.innerHTML = '<div class="note">Não achei nada novo com esse filtro. Tente outro tipo.</div>';
 }
@@ -635,6 +660,12 @@ async function loadDiscover(force){
       const loved = shuffle([...items.values()].filter(i => i.tmdb && (i.rating >= 4 || i.fav))).slice(0, 4);
       const recLists = await Promise.all(loved.map(s => tmdb(`/${s.tmdb.type}/${s.tmdb.id}/recommendations`).then(d => ({s, list:(d.results || []).map(r => fromTmdb(r, s.tmdb.type)).filter(r => fit(r) && !inList(r)).slice(0, 12)})).catch(() => ({s, list:[]}))));
       recLists.filter(x => x.list.length).slice(0, 2).forEach(x => shelves.push({title:'Porque você curtiu', sub:x.s.title, list:x.list}));
+      if (myProv().length){
+        const pt = kind === 'Série' || kind === 'Anime' ? 'tv' : kind === 'Filme' || kind === 'Documentário' ? 'movie' : (Math.random() < .5 ? 'movie' : 'tv');
+        const extra2 = kind === 'Anime' ? {with_genres:'16', with_original_language:'ja'} : kind === 'Desenho' ? {with_genres:'16'} : kind === 'Documentário' ? {with_genres:'99'} : {};
+        const pd = await tmdb(`/discover/${pt}`, {watch_region:'BR', with_watch_providers:myProv().join('|'), sort_by:'popularity.desc', 'vote_count.gte':'200', ...extra2, page:1 + Math.floor(Math.random() * 3)});
+        shelves.push({title:'Nos seus streamings', list:(pd.results || []).map(r => fromTmdb(r, pt)).filter(r => fit(r) && !inList(r)).slice(0, 16)});
+      }
       const tType = kind === 'Filme' || kind === 'Documentário' ? 'movie' : kind === 'Série' || kind === 'Anime' ? 'tv' : 'all';
       const tr = await tmdb(`/trending/${tType}/week`);
       shelves.push({title:'Em alta essa semana', list:(tr.results || []).filter(r => r.media_type !== 'person').map(r => fromTmdb(r, r.media_type || tType)).filter(fit).slice(0, 16)});
@@ -653,6 +684,7 @@ async function loadDiscover(force){
 $('dKind').onchange = () => loadDiscover(!IN_CLAUDE);
 $('disc').addEventListener('click', e => {
   if (e.target.closest('[data-act="gen"]')) return loadDiscover(true);
+  if (e.target.closest('[data-act="compat"]')) return askLink();
   const b = e.target.closest('[data-disc]'); if (!b) return;
   const [si, i] = b.dataset.disc.split(':').map(Number);
   openDetail(discState.data[si].list[i]);
@@ -690,7 +722,7 @@ $('quick').addEventListener('click', e => {
   if (q.startsWith('st:')){ const st = q.slice(3); if (it.status !== st){ it.status = st; it.watchedAt = st === 'done' ? (it.watchedAt || Date.now()) : null; buzz(); put(it); toast(`“${it.title}” agora está em ${ST[st]}`); } }
   if (q === 'fav'){ it.fav = !it.fav; buzz(); put(it); toast(it.fav ? 'Adicionado aos favoritos' : 'Saiu dos favoritos'); }
   if (q === 'open') openDetail(it);
-  if (q === 'share') share(it);
+  if (q === 'share') openStory({kind:'review', it});
   if (q === 'del'){ buzz(); del(it.id); toast(`“${it.title}” saiu da lista`, () => put(it)); }
 });
 document.addEventListener('pointerdown', e => {
@@ -719,9 +751,231 @@ for (const d of $$('dialog')){
 
 /* ================= aviso sem internet ================= */
 const netUI = () => { $('net').hidden = navigator.onLine || IN_CLAUDE; };
+addEventListener('hashchange', checkHash);
 addEventListener('online', () => { netUI(); toast('Internet de volta'); if (view === 'discover' && !discState.data) loadDiscover(); });
 addEventListener('offline', netUI);
 netUI();
+
+/* ================= card pros stories (imagem 9:16) ================= */
+const CW = 1080, CH = 1920;
+const appUrl = () => IN_CLAUDE ? '' : (location.origin + location.pathname).replace(/index\.html$/, '');
+function loadImg(src){ return new Promise(res => { if (!src) return res(null); const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = () => res(null); i.src = src; }); }
+function rr(ctx, x, y, w, h, r){ ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function wrapText(ctx, text, x, y, maxW, lh, maxLines){
+  const words = String(text).split(/\s+/); let line = '', n = 0;
+  for (let i = 0; i < words.length; i++){
+    const test = line ? line + ' ' + words[i] : words[i];
+    if (ctx.measureText(test).width > maxW && line){
+      n++; if (n === maxLines){ ctx.fillText(line.replace(/\s*\S*$/, '') + '…', x, y); return y + lh; }
+      ctx.fillText(line, x, y); y += lh; line = words[i];
+    } else line = test;
+  }
+  if (line){ ctx.fillText(line, x, y); y += lh; }
+  return y;
+}
+function posterBox(ctx, it, img, x, y, w, h, r){
+  ctx.save(); rr(ctx, x, y, w, h, r); ctx.clip();
+  if (img){ const s = Math.max(w / img.width, h / img.height); ctx.drawImage(img, x + (w - img.width * s) / 2, y + (h - img.height * s) / 2, img.width * s, img.height * s); }
+  else {
+    const [a, b] = PAL[hash(norm(it.title)) % PAL.length]; const g = ctx.createLinearGradient(x, y, x + w, y + h); g.addColorStop(0, a); g.addColorStop(1, b);
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.round(w / 8)}px Figtree, system-ui, sans-serif`; ctx.textBaseline = 'alphabetic';
+    wrapText(ctx, it.title, x + w * .08, y + h - w * .5, w * .84, w / 7, 3);
+  }
+  ctx.restore();
+}
+function bgFor(ctx, base){
+  const g = ctx.createLinearGradient(0, 0, CW, CH); g.addColorStop(0, base[0]); g.addColorStop(1, base[1]);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, CW, CH);
+  ctx.globalAlpha = .12; ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(CW * .95, CH * .08, 340, 0, 7); ctx.fill(); ctx.beginPath(); ctx.arc(CW * .05, CH * .92, 260, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function brandFooter(ctx){
+  ctx.fillStyle = '#ff6250'; rr(ctx, 80, CH - 190, 64, 46, 12); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(104, CH - 178); ctx.lineTo(104, CH - 156); ctx.lineTo(124, CH - 167); ctx.fill();
+  ctx.font = '800 46px Figtree, system-ui, sans-serif'; ctx.fillText('Assisti!', 162, CH - 150);
+  const u = appUrl().replace(/^https?:\/\//, '').replace(/\/$/, '');
+  if (u){ ctx.font = '500 32px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .8; ctx.fillText(u, 80, CH - 90); ctx.globalAlpha = 1; }
+}
+async function drawReview(it, withImg){
+  const c = document.createElement('canvas'); c.width = CW; c.height = CH; const ctx = c.getContext('2d');
+  bgFor(ctx, ['#0c7c76', '#062a29']);
+  const img = withImg && it.poster && !IN_CLAUDE ? await loadImg(IMG + 'w780' + it.poster) : null;
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 60; ctx.shadowOffsetY = 24; ctx.fillStyle = '#000'; rr(ctx, 200, 200, 680, 1020, 36); ctx.fill(); ctx.restore();
+  posterBox(ctx, it, img, 200, 200, 680, 1020, 36);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.font = '800 76px Figtree, system-ui, sans-serif';
+  let y = wrapText(ctx, it.title, 80, 1340, CW - 160, 84, 2);
+  ctx.font = '500 38px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .8;
+  ctx.fillText([it.year, it.kind, ST[it.status]].filter(Boolean).join('  ·  '), 80, y + 4); ctx.globalAlpha = 1; y += 80;
+  if (it.rating){ ctx.font = '64px system-ui, sans-serif'; ctx.fillStyle = '#f5c04a'; ctx.fillText('★'.repeat(it.rating), 80, y + 20); ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillText('★'.repeat(5 - it.rating), 80 + ctx.measureText('★'.repeat(it.rating)).width, y + 20); ctx.fillStyle = '#fff'; y += 90; }
+  if (it.note){ ctx.font = 'italic 500 40px Figtree, system-ui, sans-serif'; wrapText(ctx, '“' + it.note + '”', 80, y + 10, CW - 160, 54, 3); }
+  brandFooter(ctx);
+  return c;
+}
+async function drawWrapped(year){
+  const done = [...items.values()].filter(i => i.status === 'done' && i.watchedAt && new Date(i.watchedAt).getFullYear() === year);
+  const c = document.createElement('canvas'); c.width = CW; c.height = CH; const ctx = c.getContext('2d');
+  bgFor(ctx, ['#ff6250', '#7a1f12']);
+  ctx.fillStyle = '#fff'; ctx.textBaseline = 'alphabetic';
+  ctx.font = '600 44px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .85; ctx.fillText('Minha retrospectiva', 80, 190); ctx.globalAlpha = 1;
+  ctx.font = '800 170px Figtree, system-ui, sans-serif'; ctx.fillText(String(year), 72, 360);
+  const mins = done.filter(i => !isSeries(i) && i.runtime).reduce((s, i) => s + i.runtime, 0);
+  const rated = done.filter(i => i.rating);
+  const avg = rated.length ? (rated.reduce((s, i) => s + i.rating, 0) / rated.length).toFixed(1).replace('.', ',') : '–';
+  const gc = {}; done.forEach(i => (i.genres || []).forEach(g => gc[g] = (gc[g] || 0) + 1));
+  const topG = Object.entries(gc).sort((a, b) => b[1] - a[1])[0]?.[0] || '–';
+  const mc = {}; done.forEach(i => { const m = new Date(i.watchedAt).getMonth(); mc[m] = (mc[m] || 0) + 1; });
+  const topM = Object.entries(mc).sort((a, b) => b[1] - a[1])[0];
+  const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const box = (x, y, w, big, small) => { ctx.fillStyle = 'rgba(255,255,255,.14)'; rr(ctx, x, y, w, 210, 28); ctx.fill(); ctx.fillStyle = '#fff'; ctx.font = `800 ${big.length > 8 ? 52 : 92}px Figtree, system-ui, sans-serif`; ctx.fillText(big, x + 36, y + (big.length > 8 ? 110 : 125)); ctx.font = '500 34px Figtree, system-ui, sans-serif'; ctx.globalAlpha = .85; ctx.fillText(small, x + 36, y + 175); ctx.globalAlpha = 1; };
+  box(80, 430, 445, String(done.length), done.length === 1 ? 'título assistido' : 'títulos assistidos');
+  box(555, 430, 445, mins ? Math.round(mins / 60) + 'h' : '–', 'de filme');
+  box(80, 670, 445, avg, 'nota média');
+  box(555, 670, 445, topG, 'gênero do ano');
+  ctx.fillStyle = '#fff'; ctx.font = '700 44px Figtree, system-ui, sans-serif'; ctx.fillText('Meus favoritos do ano', 80, 990);
+  const top = [...done].sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.fav ? 1 : 0) - (a.fav ? 1 : 0)).slice(0, 3);
+  const imgs = await Promise.all(top.map(t => t.poster && !IN_CLAUDE ? loadImg(IMG + 'w342' + t.poster) : null));
+  top.forEach((t, i) => posterBox(ctx, t, imgs[i], 80 + i * 320, 1030, 280, 420, 22));
+  if (topM){ ctx.font = '500 38px Figtree, system-ui, sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText(`Mês mais cinéfilo: ${MES[topM[0]]} (${topM[1]})`, 80, 1540); }
+  brandFooter(ctx);
+  return c;
+}
+let storyState = null;
+async function renderStory(){
+  const s = storyState;
+  $('stBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>${s.kind === 'wrap' ? 'Sua retrospectiva' : 'Compartilhar'}</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div><div class="loading"><span class="spin"></span>Montando a imagem…</div>`;
+  let canvas = await (s.kind === 'wrap' ? drawWrapped(s.year) : drawReview(s.it, true)), url;
+  try{ url = canvas.toDataURL('image/png'); }
+  catch(e){ canvas = await (s.kind === 'wrap' ? drawWrapped(s.year) : drawReview(s.it, false)); url = canvas.toDataURL('image/png'); }
+  s.canvas = canvas;
+  $('stBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>${s.kind === 'wrap' ? 'Sua retrospectiva' : 'Compartilhar'}</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+  <img class="storyimg" src="${url}" alt="Imagem pra compartilhar">
+  ${IN_CLAUDE ? '<p class="meta" style="text-align:center;margin:0">Toque e segure a imagem pra salvar ou compartilhar.</p>' : '<p class="meta" style="text-align:center;margin:0">No tamanho certo pros stories do Instagram e o status do WhatsApp.</p>'}
+  <div class="addrow">${IN_CLAUDE ? '' : `<button type="button" class="btn hot" data-act="share-img">${ic('share')}Compartilhar</button>`}<button type="button" class="btn out${IN_CLAUDE ? ' wide' : ''}" data-act="share-txt">Copiar texto</button></div>`;
+}
+function openStory(st){ storyState = st; if (!$('story').open) $('story').showModal(); renderStory(); }
+$('story').addEventListener('click', async e => {
+  if (e.target === $('story')) return $('story').close();
+  const a = e.target.closest('[data-act]')?.dataset.act; const s = storyState;
+  if (a === 'close') $('story').close();
+  if (a === 'share-txt'){
+    if (s.kind === 'wrap') { const t = `Minha retrospectiva ${s.year} no Assisti! 🎬${appUrl() ? '\n' + appUrl() : ''}`; try{ await navigator.clipboard.writeText(t); toast('Texto copiado'); }catch(err){ toast('Não deu pra copiar'); } }
+    else share(s.it);
+  }
+  if (a === 'share-img'){
+    buzz();
+    const blob = await new Promise(r => s.canvas.toBlob(r, 'image/png'));
+    const name = s.kind === 'wrap' ? `assisti-retrospectiva-${s.year}.png` : `assisti-${norm(s.it.title).replace(/[^a-z0-9]+/g, '-')}.png`;
+    const file = new File([blob], name, {type:'image/png'});
+    try{
+      if (navigator.canShare?.({files:[file]})){ await navigator.share({files:[file], text:appUrl()}); return; }
+    }catch(err){ if (err.name === 'AbortError') return; }
+    const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(l.href), 2000);
+    toast('Imagem baixada. É só postar!');
+  }
+});
+
+/* ================= Combina comigo? (link de compatibilidade) ================= */
+const STC = {want:'w', watching:'a', done:'d'}, CTS = {w:'want', a:'watching', d:'done'};
+const b64u = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function packList(name){
+  const all = [...items.values()];
+  const score = i => (i.fav ? 6 : 0) + (i.rating || 0) + (i.status === 'want' ? 2.5 : 0) + (i.tmdb ? 1 : 0);
+  const pick = all.sort((a, b) => score(b) - score(a)).slice(0, 40);
+  const data = {v:1, n:String(name || '').slice(0, 24), i:pick.map(i => [i.tmdb ? (i.tmdb.type === 'tv' ? 't' : 'm') + i.tmdb.id : '', i.title.slice(0, 60), i.year || '', KINDS.indexOf(i.kind), STC[i.status], i.rating || 0, i.fav ? 1 : 0, i.poster || ''])};
+  const raw = new TextEncoder().encode(JSON.stringify(data));
+  if (window.CompressionStream){
+    const zs = new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    return 'z' + b64u(new Uint8Array(await new Response(zs).arrayBuffer()));
+  }
+  return 'j' + b64u(raw);
+}
+async function unpackList(s){
+  let bytes = unb64u(s.slice(1));
+  if (s[0] === 'z'){ const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')); bytes = new Uint8Array(await new Response(ds).arrayBuffer()); }
+  const d = JSON.parse(new TextDecoder().decode(bytes));
+  return {name:d.n || 'Alguém', items:(d.i || []).map(x => {
+    const tm = x[0] ? {type:x[0][0] === 't' ? 'tv' : 'movie', id:+x[0].slice(1)} : null;
+    return {title:String(x[1] || ''), year:String(x[2] || ''), kind:KINDS[x[3]] || 'Filme', status:CTS[x[4]] || 'want', rating:+x[5] || 0, fav:!!x[6], poster:/^\/[\w.-]+$/.test(x[7] || '') ? x[7] : '', tmdb:tm, genres:[], overview:''};
+  }).filter(x => x.title)};
+}
+function matchMine(o){ return findByTmdb(o.tmdb) || [...items.values()].find(x => norm(x.title) === norm(o.title) && (!o.year || !x.year || o.year === x.year)); }
+function compatScore(theirs){
+  const pairs = theirs.map(o => [o, matchMine(o)]).filter(p => p[1]);
+  const both = pairs.filter(([o, m]) => o.rating && m.rating);
+  const overlap = pairs.length / Math.max(1, Math.min(theirs.length, items.size));
+  let s;
+  if (both.length){ const agree = both.reduce((t, [o, m]) => t + (1 - Math.abs(o.rating - m.rating) / 4), 0) / both.length; s = .65 * agree + .35 * Math.min(1, overlap * 2.2); }
+  else s = Math.min(.9, .25 + overlap * 1.6);
+  return {pct:Math.max(5, Math.min(99, Math.round(s * 100))), pairs, both};
+}
+let compatData = null;
+function renderCompat(){
+  const {name, items:th} = compatData;
+  const empty = !items.size;
+  const {pct, pairs, both} = compatScore(th);
+  const bothWant = pairs.filter(([o, m]) => o.status === 'want' && m.status === 'want').map(p => p[1]);
+  const loved = th.filter(o => (o.rating >= 4 || o.fav) && !matchMine(o));
+  const agree = both.filter(([o, m]) => Math.abs(o.rating - m.rating) <= 1).map(p => p[1]);
+  const fight = both.filter(([o, m]) => Math.abs(o.rating - m.rating) >= 3);
+  const row = (list, add) => `<div class="mini-hs">${list.map((it, i) => `<div class="card">${ph(it, {size:'w185'})}<div class="ct">${esc(it.title)}</div>${add ? `<button type="button" class="addmini" data-cadd="${i}" ${inList(it) ? 'disabled' : ''}>${inList(it) ? 'Na lista' : '+ Quero ver'}</button>` : ''}</div>`).join('')}</div>`;
+  compatData.loved = loved;
+  $('cBody').innerHTML = `<div class="grab"></div><div class="shead"><span class="meta">${esc(name)} mandou a lista</span><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+  ${empty ? `<h2>Descubra se vocês combinam</h2><p class="meta" style="margin:0">Adicione alguns títulos que você já viu, com nota, e abra este link de novo. Enquanto isso, veja o que ${esc(name)} recomenda:</p>`
+    : `<div class="score"><b>${pct}%</b><span>de compatibilidade entre você e ${esc(name)}</span></div>`}
+  ${bothWant.length ? `<div class="q"><b>Vocês dois querem ver</b>${row(bothWant)}</div>` : ''}
+  ${loved.length ? `<div class="q"><b>${esc(name)} amou e você ainda não viu</b>${row(loved.slice(0, 15), true)}</div>` : ''}
+  ${agree.length ? `<div class="q"><b>Vocês concordam sobre</b>${row(agree.slice(0, 12))}</div>` : ''}
+  ${fight.length ? `<p class="meta" style="margin:0">Pra discutir: vocês discordam sobre ${fight.slice(0, 3).map(([o]) => '“' + esc(o.title) + '”').join(', ')}.</p>` : ''}
+  <div class="addrow"><button type="button" class="btn hot wide" data-act="mylink">${ic('share')}Mandar meu link de volta</button></div>`;
+}
+$('compat').addEventListener('click', e => {
+  if (e.target === $('compat')) return $('compat').close();
+  const a = e.target.closest('[data-act]')?.dataset.act;
+  if (a === 'close') $('compat').close();
+  if (a === 'mylink'){ $('compat').close(); askLink(); }
+  const add = e.target.closest('[data-cadd]');
+  if (add){ const o = compatData.loved[+add.dataset.cadd]; const now = Date.now(); buzz(); put({...o, id:newId(), status:'want', rating:0, fav:false, note:'', createdAt:now, watchedAt:null}); renderCompat(); toast(`“${o.title}” foi pra Quero ver`); }
+});
+function askLink(){
+  $('cBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>Combina comigo?</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+  <p class="meta" style="margin:0">Mande um link pra um amigo, crush ou pra família. Quem abrir vê a porcentagem de compatibilidade com o seu gosto, o que vocês dois querem ver e o que você amou. Não precisa de cadastro.</p>
+  <label class="fld">Seu nome<input id="myName" maxlength="24" autocomplete="given-name" value="${esc(prefs.myName || '')}" placeholder="Como vão te ver"></label>
+  <button type="button" class="btn hot" data-act="mklink">${ic('share')}Criar e enviar link</button>`;
+  if (!$('compat').open) $('compat').showModal();
+}
+$('compat').addEventListener('click', async e => {
+  if (!e.target.closest('[data-act="mklink"]')) return;
+  if (!items.size) return toast('Adicione alguns títulos à sua lista primeiro.');
+  const name = $('myName').value.trim(); prefs.myName = name; savePrefs();
+  const link = appUrl() + '#c=' + await packList(name);
+  const text = `${name ? name + ' quer' : 'Quero'} saber se a gente combina em filmes e séries 🎬 Abre aqui:`;
+  buzz();
+  try{
+    if (navigator.share){ await navigator.share({text, url:link}); $('compat').close(); return; }
+    await navigator.clipboard.writeText(text + ' ' + link); toast('Link copiado. Cole no WhatsApp!'); $('compat').close();
+  }catch(err){ if (err.name !== 'AbortError') toast('Não deu pra compartilhar neste navegador.'); }
+});
+async function checkHash(){
+  if (IN_CLAUDE || !location.hash.startsWith('#c=')) return;
+  try{ compatData = await unpackList(location.hash.slice(3)); }catch(e){ toast('Esse link de compatibilidade está incompleto.'); }
+  history.replaceState(null, '', location.pathname + location.search);
+  if (compatData){ renderCompat(); $('compat').showModal(); }
+}
+
+/* ================= meus streamings ================= */
+let provList = null;
+async function loadProvList(){
+  if (provList) return provList;
+  const d = await tmdb('/watch/providers/movie', {watch_region:'BR'});
+  const seen = new Set();
+  provList = (d.results || []).sort((a, b) => (a.display_priorities?.BR ?? 99) - (b.display_priorities?.BR ?? 99)).filter(p => { const k = provBase(p.provider_name); return !seen.has(k) && seen.add(k); }).slice(0, 16);
+  return provList;
+}
+const myProv = () => prefs.myProv || [];
 
 /* ================= mais filtros (celular) ================= */
 function openMore(){
@@ -751,18 +1005,27 @@ function openSettings(){
     <p class="meta" style="margin:0">Crie de graça em themoviedb.org → Configurações → API. Fica salva só neste aparelho.</p>
     <button type="button" class="btn dark" data-act="key" style="align-self:flex-start">Salvar chave</button>`}
   </div>
+  ${getKey() ? `<div class="q"><b>Meus streamings</b><p class="meta" style="margin:0">Marque os que você assina. O Escolha por mim e o Descobrir passam a sugerir o que dá pra ver neles.</p><div class="provs" id="provs"><div class="loading"><span class="spin"></span></div></div></div>` : ''}
+  <div class="q"><b>Combina comigo?</b><p class="meta" style="margin:0">Crie um link pra descobrir a compatibilidade de gosto com alguém.</p><button type="button" class="btn out" data-act="compat" style="align-self:flex-start">${ic('heart')}Criar meu link</button></div>
   <div class="q"><b>Backup</b><p class="meta" style="margin:0">Sua lista fica só neste aparelho. Baixe um backup pra não perder ou pra passar pra outro.</p>
     <div class="addrow"><button type="button" class="btn out" data-act="exp">Baixar backup</button><button type="button" class="btn out" data-act="imp">Restaurar backup</button></div>
     <input type="file" id="impFile" accept="application/json,.json" hidden></div>
   <p class="meta" style="margin:0;font-size:.8rem">Este app usa a API do TMDB, mas não é endossado nem certificado pelo TMDB. Dados de onde assistir: JustWatch.</p>`}`;
   $('settings').showModal();
+  if (!IN_CLAUDE && getKey()) loadProvList().then(list => {
+    if (!$('provs')) return;
+    $('provs').innerHTML = list.map(p => `<button type="button" data-prov="${p.provider_id}" aria-pressed="${myProv().includes(p.provider_id)}"><img src="${IMG}w92${esc(p.logo_path)}" alt="">${esc(p.provider_name)}</button>`).join('');
+  }).catch(e => { if ($('provs')) $('provs').innerHTML = `<p class="meta" style="margin:0">${esc(tmdbErr(e))}</p>`; });
 }
 $('settings').addEventListener('click', async e => {
   if (e.target === $('settings')) return $('settings').close();
   const th = e.target.closest('[data-theme-v]');
   if (th){ prefs.theme = th.dataset.themeV; savePrefs(); applyTheme(); $$('[data-theme-v]').forEach(b => b.setAttribute('aria-checked', b === th)); return; }
+  const pv = e.target.closest('[data-prov]');
+  if (pv){ const id = +pv.dataset.prov, set = new Set(myProv()); set.has(id) ? set.delete(id) : set.add(id); prefs.myProv = [...set]; savePrefs(); pv.setAttribute('aria-pressed', set.has(id)); discState = {kind:null, data:null}; buzz(8); return; }
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'close') $('settings').close();
+  if (a === 'compat'){ $('settings').close(); askLink(); }
   if (a === 'key'){
     const k = $('keyIn').value.trim();
     try{ k ? localStorage.setItem(KKEY, k) : localStorage.removeItem(KKEY); }catch(err){}
@@ -787,7 +1050,7 @@ $('settings').addEventListener('change', async e => {
     let n = 0;
     list.forEach(it => { if (it && it.id && it.title){ const c = items.get(it.id); if (!c || (it.updatedAt || 0) > (c.updatedAt || 0)){ items.set(it.id, it); n++; } } });
     saveLocal(); renderAll(); $('settings').close(); toast(`${n} título${n === 1 ? '' : 's'} restaurado${n === 1 ? '' : 's'}`);
-  }catch(err){ toast('Esse arquivo não é um backup do Assisti.'); }
+  }catch(err){ toast('Esse arquivo não é um backup do Assisti!'); }
 });
 
 /* ================= vibração curta ================= */
@@ -795,8 +1058,8 @@ const buzz = (ms = 12) => { try{ navigator.vibrate?.(ms); }catch(e){} };
 
 /* ================= toast ================= */
 let undo = null, toastT = null;
-function toast(msg, fn){
-  $('toastMsg').textContent = msg; $('toastBtn').hidden = !fn; undo = fn; $('toast').hidden = false;
+function toast(msg, fn, label = 'Desfazer'){
+  $('toastMsg').textContent = msg; $('toastBtn').hidden = !fn; $('toastBtn').textContent = label; undo = fn; $('toast').hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { $('toast').hidden = true; undo = null; }, fn ? 6000 : 3500);
 }
 $('toastBtn').onclick = () => { undo && undo(); undo = null; $('toast').hidden = true; };
@@ -816,6 +1079,7 @@ document.addEventListener('click', e => {
   if (a === 'focus-search'){ scrollTo({top:0}); $('q').focus(); }
   if (a === 'clear-all'){ Object.assign(F, DEF); F.q = ''; $('q').value = ''; $('qClear').hidden = true; renderList(); }
 });
+addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList?.contains('logo')) e.target.click(); });
 addEventListener('keydown', e => {
   if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !document.querySelector('dialog[open]')){ e.preventDefault(); $('q').focus(); }
 });
@@ -844,7 +1108,7 @@ addEventListener('claude:export', e => e.detail.setRows('#out', filtered().map(i
 /* ================= início ================= */
 let syncText = 'Conectando à sua conta…';
 items = new Map(readJSON(LKEY, []).filter(x => x && x.id).map(x => [x.id, x]));
-renderList(); setView(['list', 'discover', 'history'].includes(prefs.view) ? prefs.view : 'list'); renderAll();
+checkHash(); renderList(); setView(['list', 'discover', 'history'].includes(prefs.view) ? prefs.view : 'list'); renderAll();
 if (!IN_CLAUDE && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 if (IN_CLAUDE){
   const slow = setTimeout(() => { if (!col) syncText = 'Funcionando sem conta: a lista fica salva só neste aparelho.'; }, 10000);

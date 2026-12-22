@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Assisti</title>
-<meta name="claude:search" content="Assisti é um app pessoal para guardar filmes, séries, desenhos e animes, com nota, comentário e favoritos. Tem busca que completa enquanto você digita, filtros por status, tipo, gênero, ano e nota, um botão Escolha por mim que decide o que assistir pelo tempo, companhia e clima, sugestões e um histórico com retrospectiva. Visual claro e limpo, estilo app de streaming, funciona no celular, tablet, computador e TV.">
+<title>Assisti!</title>
+<meta name="claude:search" content="Assisti! é um app pessoal para guardar filmes, séries, desenhos e animes, com nota, comentário e favoritos. Tem busca que completa enquanto você digita, card pros stories, retrospectiva do ano, teste de compatibilidade de gosto por link, filtros por status, tipo, gênero, ano e nota, um botão Escolha por mim que decide o que assistir pelo tempo, companhia e clima, sugestões e um histórico com retrospectiva. Visual claro e limpo, estilo app de streaming, funciona no celular, tablet, computador e TV.">
 <meta name="description" content="Sua lista de filmes, séries, desenhos e animes, com nota, comentário e o Escolha por mim.">
 <meta name="theme-color" content="#0c7c76">
 <link rel="manifest" href="manifest.webmanifest">
@@ -40,6 +40,7 @@ svg.i{width:1.4em;height:1.4em;fill:none;stroke:currentColor;stroke-width:2;stro
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1H15v-6.5H9V21H4.5a1 1 0 0 1-1-1z"/></symbol>
   <symbol id="i-list" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
   <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/></symbol>
   <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M3 7h3.5c4.5 0 5.5 10 10 10H21M18 14l3 3-3 3M3 17h3.5c1.6 0 2.7-1.3 3.6-3M13.9 10c.9-1.7 2-3 3.6-3H21M18 4l3 3-3 3"/></symbol>
@@ -66,7 +67,7 @@ svg.i{width:1.4em;height:1.4em;fill:none;stroke:currentColor;stroke-width:2;stro
 <style>
 .app{display:grid;grid-template-columns:minmax(0,1fr);min-height:100dvh}
 .rail{display:none}
-.logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.25rem;letter-spacing:-.02em}
+.logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:1.25rem;letter-spacing:-.02em;cursor:pointer;border-radius:10px}
 .logo svg{width:32px;height:32px;flex:none}
 .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);padding:calc(8px + env(safe-area-inset-top)) 16px 8px;display:flex;align-items:center;gap:10px}
 .top .logo b{display:none}
@@ -90,8 +91,8 @@ html.tv .app{grid-template-columns:300px minmax(0,1fr)}
 </style>
 <div class="app">
   <nav class="rail" aria-label="Principal">
-    <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m4.6 9.3 22-5.2a1.6 1.6 0 0 1 1.9 1.2l.6 2.4-23.4 5.4z" fill="var(--accent)"/><path d="m9 7.4 3 3.6M15 6l3 3.6M21 4.6l3 3.6" stroke="#fff" stroke-width="1.6"/><rect x="3" y="13" width="26" height="16" rx="4.5" fill="var(--accent)"/><path d="M13.5 16.8v8.4l7-4.2z" fill="#fff"/></svg>Assisti</div>
-    <button type="button" data-view="list"><svg class="i"><use href="#i-list"/></svg>Minha lista</button>
+    <div class="logo" data-view="list" role="link" tabindex="0" aria-label="Ir para o início" title="Início"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m4.6 9.3 22-5.2a1.6 1.6 0 0 1 1.9 1.2l.6 2.4-23.4 5.4z" fill="var(--accent)"/><path d="m9 7.4 3 3.6M15 6l3 3.6M21 4.6l3 3.6" stroke="#fff" stroke-width="1.6"/><rect x="3" y="13" width="26" height="16" rx="4.5" fill="var(--accent)"/><path d="M13.5 16.8v8.4l7-4.2z" fill="#fff"/></svg>Assisti!</div>
+    <button type="button" data-view="list"><svg class="i"><use href="#i-home"/></svg>Início</button>
     <button type="button" data-view="discover"><svg class="i"><use href="#i-compass"/></svg>Descobrir</button>
     <button type="button" data-view="history"><svg class="i"><use href="#i-clock"/></svg>Histórico</button>
     <button type="button" class="pickbtn" data-pick><svg class="i"><use href="#i-shuffle"/></svg>Escolha por mim</button>
@@ -126,7 +127,7 @@ html.tv .app{grid-template-columns:300px minmax(0,1fr)}
 .ac .hint{padding:10px 12px;font-size:.85rem;color:var(--mute)}
 </style>
     <header class="top">
-      <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m4.6 9.3 22-5.2a1.6 1.6 0 0 1 1.9 1.2l.6 2.4-23.4 5.4z" fill="var(--accent)"/><path d="m9 7.4 3 3.6M15 6l3 3.6M21 4.6l3 3.6" stroke="#fff" stroke-width="1.6"/><rect x="3" y="13" width="26" height="16" rx="4.5" fill="var(--accent)"/><path d="M13.5 16.8v8.4l7-4.2z" fill="#fff"/></svg><b>Assisti</b></div>
+      <div class="logo" data-view="list" role="link" tabindex="0" aria-label="Ir para o início" title="Início"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="m4.6 9.3 22-5.2a1.6 1.6 0 0 1 1.9 1.2l.6 2.4-23.4 5.4z" fill="var(--accent)"/><path d="m9 7.4 3 3.6M15 6l3 3.6M21 4.6l3 3.6" stroke="#fff" stroke-width="1.6"/><rect x="3" y="13" width="26" height="16" rx="4.5" fill="var(--accent)"/><path d="M13.5 16.8v8.4l7-4.2z" fill="#fff"/></svg><b>Assisti!</b></div>
       <div class="sbox" id="sbox">
         <div class="sfield">
           <svg class="i"><use href="#i-search"/></svg>
@@ -293,7 +294,7 @@ html.tv .hs{grid-auto-columns:200px;gap:20px}
 @media(min-width:1024px){.bottom{display:none}}
 </style>
 <nav class="bottom" aria-label="Principal">
-  <button type="button" data-view="list"><svg class="i"><use href="#i-list"/></svg>Lista</button>
+  <button type="button" data-view="list"><svg class="i"><use href="#i-home"/></svg>Início</button>
   <button type="button" data-view="discover"><svg class="i"><use href="#i-compass"/></svg>Descobrir</button>
   <button type="button" class="pk" data-pick><span><svg class="i"><use href="#i-shuffle"/></svg></span>Escolha por mim</button>
   <button type="button" data-view="history"><svg class="i"><use href="#i-clock"/></svg>Histórico</button>
@@ -344,6 +345,10 @@ html.tv dialog{width:min(900px,80vw)}
 .tbtn.on svg{fill:currentColor}
 .tbtn.danger{color:var(--accent-ink)}
 .saved{font-size:.8rem;color:var(--mute)}
+.notebox{display:flex;flex-direction:column;gap:8px}
+.noterow{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.btn.sm{height:40px;padding:0 14px;font-size:.88rem}
+.btn.sm svg{width:18px;height:18px}
 </style>
 <dialog id="detail" aria-label="Detalhes do título"><div class="sheet" id="dBody"></div></dialog>
 
@@ -366,6 +371,10 @@ html.tv dialog{width:min(900px,80vw)}
 <dialog id="pick" aria-label="Escolha por mim"><div class="sheet" id="pBody"></div></dialog>
 
 <dialog id="quick" aria-label="Ações rápidas"><div class="sheet" id="qBody"></div></dialog>
+
+<dialog id="story" aria-label="Compartilhar"><div class="sheet" id="stBody"></div></dialog>
+
+<dialog id="compat" aria-label="Combina comigo"><div class="sheet" id="cBody"></div></dialog>
 
 <dialog id="more" aria-label="Mais filtros"><div class="sheet" id="mBody"></div></dialog>
 
@@ -402,6 +411,34 @@ dialog.snap{transition:transform .2s ease}
 @media(min-width:1024px){.net{margin:0 28px 8px}}
 .recent .th{display:grid;place-items:center;color:var(--mute)}
 .ac .clr{float:right;font-size:.75rem;font-weight:700;color:var(--brand-ink);padding:2px 6px}
+
+/* diferenciais: card pros stories, retrospectiva, compatibilidade, streamings */
+.storyimg{display:block;width:min(100%,300px);aspect-ratio:9/16;margin:0 auto;border-radius:18px;box-shadow:0 12px 34px rgba(0,0,0,.25);background:var(--surface2);object-fit:cover}
+.tabs2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:var(--surface2);border-radius:14px;padding:4px}
+.tabs2 button{min-height:40px;border-radius:10px;font-weight:600;font-size:.9rem;color:var(--mute)}
+.tabs2 button[aria-pressed=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.promo{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:16px;border-radius:20px;margin-bottom:20px;text-align:left;width:100%}
+.promo b{display:block;font-size:1.05rem}
+.promo span{font-size:.88rem;opacity:.85}
+.promo .ico{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font-size:1.5rem}
+.promo.wrap{background:linear-gradient(120deg,var(--brand),color-mix(in srgb,var(--brand) 55%,#0b2a2a));color:#fff}
+.promo.wrap .ico{background:rgba(255,255,255,.16)}
+.promo.match{background:var(--accent-soft);color:var(--ink)}
+.promo.match .ico{background:var(--accent);color:var(--on-accent)}
+.promo svg.i.chev{transform:rotate(-90deg)}
+.score{text-align:center;padding:6px 0}
+.score b{display:block;font-size:3.4rem;font-weight:800;line-height:1;color:var(--accent)}
+.score span{color:var(--mute)}
+.mini-hs{display:grid;grid-auto-flow:column;grid-auto-columns:96px;gap:10px;overflow-x:auto;padding-bottom:4px}
+.mini-hs .card .ct{font-size:.8rem}
+.mini-hs .addmini{margin-top:2px;height:32px;border-radius:10px;font-size:.78rem;font-weight:700;background:var(--brand-soft);color:var(--brand-ink)}
+.mini-hs .addmini:disabled{background:var(--surface2);color:var(--mute)}
+.provs{display:flex;flex-wrap:wrap;gap:8px}
+.provs button{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px 0 6px;border-radius:12px;border:1px solid var(--line);background:var(--surface);font-weight:600;font-size:.88rem}
+.provs img{width:32px;height:32px;border-radius:8px}
+.provs button[aria-pressed=true]{border-color:var(--brand);background:var(--brand-soft);color:var(--brand-ink)}
+.prov img.mine{outline:3px solid var(--brand);outline-offset:1px}
+.prov .tagmine{font-size:.72rem;font-weight:700;color:var(--brand-ink);background:var(--brand-soft);padding:2px 8px;border-radius:99px}
 </style>
 <div class="toast" id="toast" role="status" hidden><span id="toastMsg"></span><button type="button" id="toastBtn" hidden>Desfazer</button></div>
 

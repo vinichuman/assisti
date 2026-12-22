@@ -1,5 +1,5 @@
 // Deixa o Assisti abrir sem internet e guarda as capas já vistas.
-const VERSION = 'assisti-v3';
+const VERSION = 'assisti-v8';
 const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
