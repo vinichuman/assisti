@@ -21,7 +21,9 @@ Feito em HTML, CSS e JavaScript puro, sem build. Funciona como app no celular (P
 - **Retrospectiva do ano** grátis: títulos, horas, nota média, gênero e favoritos do ano, numa imagem pra postar
 - **Combina comigo?**: um link que mostra a % de compatibilidade de gosto com quem abrir, sem cadastro
 - **Meus streamings**: marque o que você assina e o Escolha por mim e o Descobrir sugerem só o que dá pra ver
-- **Backup**: baixar e restaurar a lista (fica salva só no aparelho)
+- **Login com Google**: lista salva na nuvem, igual em todos os aparelhos
+- **Perfil público**: link pra amigos verem suas avaliações, favoritos e o que você quer ver
+- **Backup**: baixar e restaurar a lista
 
 ## Como colocar no ar (GitHub Pages)
 
@@ -36,7 +38,7 @@ Feito em HTML, CSS e JavaScript puro, sem build. Funciona como app no celular (P
 
 3. **Crie o repositório**
    No GitHub, *New repository* → nome `assisti` → **Public** → *Create*.
-   Clique em *uploading an existing file* e arraste **todos os arquivos** (são 8, todos soltos, sem pasta). *Commit changes*.
+   Clique em *uploading an existing file* e arraste **todos os arquivos** (são 9, todos soltos, sem pasta). *Commit changes*.
 
 4. **Ligue o GitHub Pages**
    No repositório: *Settings* → *Pages* → em *Branch* escolha `main` e `/ (root)` → *Save*.
@@ -47,6 +49,25 @@ Feito em HTML, CSS e JavaScript puro, sem build. Funciona como app no celular (P
    Abra o link no celular → no Chrome, menu ⋮ → *Adicionar à tela inicial*; no iPhone, Safari → Compartilhar → *Adicionar à Tela de Início*.
 
 Pra família: é só mandar o link. Cada pessoa tem a própria lista, salva no aparelho dela.
+
+## Ligando a nuvem (login com Google)
+
+Com a nuvem ligada, cada pessoa entra com a conta Google e a lista fica salva no Firebase: não se perde ao trocar de celular, aparece igual no celular, no computador e na TV, e dá pra ter **perfil público** pra amigos verem. É grátis no plano Spark do Firebase.
+
+1. Entre em **console.firebase.google.com** com sua conta Google → **Criar projeto** → nome `assisti` → pode desligar o Google Analytics → **Criar**.
+2. Na página do projeto, clique no ícone **`</>`** (Web) → apelido `assisti` → **Registrar app**. Vai aparecer um bloco `firebaseConfig = { ... }`. **Copie só o que está entre as chaves.**
+3. Abra o `config.js` e cole dentro de `window.FIREBASE_CONFIG = { ... };`.
+4. Menu da esquerda → **Criação → Authentication** → **Vamos começar** → aba **Método de login** → **Google** → **Ativar** → escolha seu e-mail de suporte → **Salvar**.
+5. Ainda em Authentication → aba **Configurações** → **Domínios autorizados** → **Adicionar domínio** → `vinichuman.github.io`.
+6. Menu → **Criação → Firestore Database** → **Criar banco de dados** → local **southamerica-east1 (São Paulo)** → **modo de produção** → **Criar**.
+7. No Firestore, aba **Regras** → apague tudo → cole o conteúdo do arquivo `firestore.rules` → **Publicar**.
+8. Suba os arquivos no GitHub como sempre. Pronto: em Ajustes aparece **Entrar com Google**.
+
+A chave do Firebase (`apiKey`) pode ficar visível no site: quem protege os dados são as regras do passo 7.
+
+### Perfil público
+
+Em **Ajustes → Sua conta**, ligue **Perfil público** e toque em **Compartilhar perfil**. Quem abrir o link vê seus favoritos, o que você assistiu por último, seus comentários, o que você quer ver e a compatibilidade de gosto com a lista dele. Ninguém consegue editar nada.
 
 ## Design
 
@@ -60,7 +81,7 @@ A chave fica visível no código do site. Para a API do TMDB isso é comum em pr
 
 ## Atualizando o app
 
-Depois de mudar algum arquivo, troque `assisti-v11` por `assisti-v12` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
+Depois de mudar algum arquivo, troque `assisti-v12` por `assisti-v13` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
 
 ## Arquivos
 
@@ -68,7 +89,9 @@ Depois de mudar algum arquivo, troque `assisti-v11` por `assisti-v12` (e assim p
 |---|---|
 | `index.html` | Telas e visual (tokens de cor no topo do arquivo) |
 | `app.js` | Toda a lógica (lista, busca, sugestões, backup) |
-| `config.js` | Sua chave do TMDB |
+| `config.js` | Chave do TMDB e configuração do Firebase |
+| `cloud.js` | Login com Google e lista na nuvem |
+| `firestore.rules` | Regras de segurança (colar no Firebase, não precisa subir no GitHub) |
 | `sw.js` | Funcionar sem internet e guardar as capas |
 | `manifest.webmanifest` | Instalar como app no celular |
 | `icon-192.png`, `icon-512.png` | Ícone do app |

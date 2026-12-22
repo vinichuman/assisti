@@ -1,6 +1,6 @@
 // Deixa o Assisti abrir sem internet e guarda as capas já vistas.
-const VERSION = 'assisti-v11';
-const SHELL = ['./', 'index.html', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'assisti-v12';
+const SHELL = ['./', 'index.html', 'app.js', 'cloud.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   // guarda um por um: se algum arquivo faltar, o resto continua e a versão nova entra mesmo assim
@@ -22,7 +22,7 @@ self.addEventListener('fetch', e => {
   if (url.hostname === 'api.themoviedb.org') return;
 
   // Capas e fontes: usa a cópia guardada, senão baixa e guarda
-  if (url.hostname === 'image.tmdb.org' || url.hostname.endsWith('gstatic.com') || url.hostname === 'fonts.googleapis.com') {
+  if (url.hostname === 'image.tmdb.org' || url.hostname === 'fonts.gstatic.com' || url.hostname === 'www.gstatic.com' || url.hostname === 'fonts.googleapis.com') {
     e.respondWith(caches.open('assisti-img').then(async c => {
       const hit = await c.match(req);
       if (hit) return hit;

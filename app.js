@@ -42,10 +42,12 @@ function put(it, quiet){
   items.set(it.id, it); saveLocal(); if (!quiet) renderAll();
   if (col) col.doc(it.id).set(strip(it)).catch(() => toast('Não consegui salvar na sua conta agora. Ficou salvo neste aparelho.'));
   else if (IN_CLAUDE) it._pending = true;
+  else pushRemote(it);
 }
 function del(id){
   items.delete(id); saveLocal(); renderAll();
   if (col) col.doc(id).delete().catch(() => {});
+  else dropRemote(id);
 }
 const findByTmdb = t => t && [...items.values()].find(x => x.tmdb && x.tmdb.id === t.id && x.tmdb.type === t.type);
 const inList = r => !!(findByTmdb(r.tmdb) || [...items.values()].find(x => norm(x.title) === norm(r.title) && (!r.year || !x.year || x.year === r.year)));
@@ -253,7 +255,7 @@ function renderHistory(){
 }
 $('hist').addEventListener('click', e => { if (e.target.closest('[data-act="wrapped"]')) openStory({kind:'wrap', year:new Date().getFullYear()}); });
 function renderAll(){
-  renderList();
+  renderList(); if (typeof renderAccount === 'function') renderAccount();
   if (view === 'history') renderHistory();
   if (view === 'discover') markDiscover();
 }
@@ -962,7 +964,14 @@ $('compat').addEventListener('click', async e => {
   }catch(err){ if (err.name !== 'AbortError') toast('Não deu pra compartilhar neste navegador.'); }
 });
 async function checkHash(){
-  if (IN_CLAUDE || !location.hash.startsWith('#c=')) return;
+  if (IN_CLAUDE) return;
+  if (location.hash.startsWith('#u=')){
+    const uid = location.hash.slice(3).replace(/[^\w-]/g, '');
+    if (!cloud() && !window.__cloudChecked){ addEventListener('cloud:ready', checkHash, {once:true}); return; }
+    history.replaceState(null, '', location.pathname + location.search);
+    return openProfile(uid);
+  }
+  if (!location.hash.startsWith('#c=')) return;
   try{ compatData = await unpackList(location.hash.slice(3)); }catch(e){ toast('Esse link de compatibilidade está incompleto.'); }
   history.replaceState(null, '', location.pathname + location.search);
   if (compatData){ renderCompat(); $('compat').showModal(); }
@@ -978,6 +987,148 @@ async function loadProvList(){
   return provList;
 }
 const myProv = () => prefs.myProv || [];
+
+/* ================= nuvem: login com Google e sincronização ================= */
+let cloudUser = null, cloudUnsub = null, cloudProfile = null, cloudState = '';
+const cloud = () => (!IN_CLAUDE && window.AssistiCloud) || null;
+const clean = it => { const o = {...it}; delete o._pending; delete o._prov; return JSON.parse(JSON.stringify(o)); };
+const SYNCK = uid => 'assisti.synced.' + uid;
+function pushRemote(it){ const C = cloud(); if (C && cloudUser) C.setItem(cloudUser.uid, clean(it)).catch(() => toast('Ficou salvo aqui. Envio pra nuvem quando a internet voltar.')); }
+function dropRemote(id){ const C = cloud(); if (C && cloudUser) C.deleteItem(cloudUser.uid, id).catch(() => {}); }
+function startCloud(){
+  const C = cloud(); if (!C || startCloud.done) return; startCloud.done = true;
+  C.onUser(async u => {
+    cloudUnsub?.(); cloudUnsub = null; cloudUser = u; cloudProfile = null;
+    renderAccount();
+    if (!u){ cloudState = ''; return; }
+    cloudState = 'Sincronizando…'; renderAccount();
+    try{
+      const p = await C.getProfile(u.uid) || {};
+      cloudProfile = {name:u.name, photo:u.photo, public:!!p.public, since:p.since || Date.now()};
+      await C.setProfile(u.uid, cloudProfile);
+    }catch(e){ cloudProfile = cloudProfile || {name:u.name, photo:u.photo, public:false}; }
+    const otherAccount = prefs.lastUid && prefs.lastUid !== u.uid;
+    prefs.lastUid = u.uid; savePrefs();
+    let merged = false;
+    cloudUnsub = C.watchItems(u.uid, (list, fromCache) => {
+      if (fromCache && !merged) return;
+      const remoteMap = new Map(list.map(x => [x.id, x]));
+      if (!merged){
+        merged = true;
+        const synced = new Set(readJSON(SYNCK(u.uid), []));
+        let up = 0;
+        if (!otherAccount) for (const it of items.values()){
+          const r = remoteMap.get(it.id);
+          if (!r){ if (synced.has(it.id)) continue; /* excluído em outro aparelho */ C.setItem(u.uid, clean(it)).catch(() => {}); remoteMap.set(it.id, clean(it)); up++; }
+          else if ((it.updatedAt || 0) > (r.updatedAt || 0)){ C.setItem(u.uid, clean(it)).catch(() => {}); remoteMap.set(it.id, clean(it)); }
+        }
+        if (up) toast(`Sua lista foi salva na nuvem ✓ (${up} título${up > 1 ? 's' : ''})`);
+      }
+      // mantém o que só existe aqui por enquanto (ex.: sem internet), sem ressuscitar excluídos
+      items = remoteMap; saveLocal();
+      if (!fromCache) writeJSON(SYNCK(u.uid), [...remoteMap.keys()]);
+      cloudState = fromCache ? 'Sem internet: salvo neste aparelho, envia quando voltar' : 'Tudo salvo na nuvem ✓';
+      renderAll(); renderAccount();
+    }, () => { cloudState = 'Não consegui sincronizar agora'; renderAccount(); });
+  });
+}
+async function signIn(){
+  const C = cloud(); if (!C) return toast('A nuvem ainda não foi configurada.');
+  try{ buzz(); await C.signIn(); }
+  catch(e){ if (e?.code !== 'auth/popup-closed-by-user') toast('Não deu pra entrar agora. Tente de novo.'); }
+}
+async function signOutCloud(){
+  const C = cloud(); if (!C) return;
+  await C.signOut().catch(() => {});
+  items = new Map(); saveLocal(); renderAll();
+  toast('Você saiu. Sua lista continua guardada na nuvem.');
+}
+const avatar = (u, size = 32) => u?.photo ? `<img class="ava" src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer" style="width:${size}px;height:${size}px">` : `<span class="ava ini" style="width:${size}px;height:${size}px">${esc((u?.name || '?')[0].toUpperCase())}</span>`;
+function renderAccount(){
+  if (IN_CLAUDE) return;
+  const g = $('topGear');
+  if (g) g.innerHTML = cloudUser ? avatar(cloudUser, 30) : ic('gear');
+  const rs = document.querySelector('.rail [data-settings]');
+  if (rs) rs.innerHTML = cloudUser ? `${avatar(cloudUser, 24)}<span class="rname">${esc(cloudUser.name.split(' ')[0])}</span>` : `${ic('gear')}Ajustes`;
+  const n = $('nudge');
+  if (n){
+    const show = cloud() && !cloudUser && items.size >= 3 && !prefs.nudgeOff;
+    n.hidden = !show;
+    if (show) n.innerHTML = `<span class="ico">${ic('check')}</span><span><b>Não perca sua lista</b><span>Entre com o Google e ela fica salva na nuvem, em todos os seus aparelhos.</span></span><button type="button" class="btn primary sm" data-act="signin">Entrar</button><button type="button" class="icon-btn" data-act="nudge-off" aria-label="Agora não">${ic('x')}</button>`;
+  }
+  if ($('settings').open && $('acct')) $('acct').innerHTML = accountHTML();
+}
+function accountHTML(){
+  if (!cloud()) return `<p class="meta" style="margin:0">A nuvem ainda não foi configurada neste app. Enquanto isso, use o backup abaixo.</p>`;
+  if (!cloudUser) return `<p class="meta" style="margin:0">Entre com o Google pra salvar sua lista na nuvem: você não perde nada se trocar de celular e vê a mesma lista no computador e na TV.</p><button type="button" class="btn primary" data-act="signin" style="align-self:flex-start">${googleG}Entrar com Google</button>`;
+  const pub = !!cloudProfile?.public;
+  return `<div class="who">${avatar(cloudUser, 44)}<div><b>${esc(cloudUser.name)}</b><span class="meta">${esc(cloudState || 'Conectado')}</span></div></div>
+  <label class="switch"><input type="checkbox" id="pubToggle" ${pub ? 'checked' : ''}><span class="sl"></span><span><b>Perfil público</b><span class="meta">Amigos com o link veem suas avaliações, favoritos e o que você quer ver. Ninguém pode editar.</span></span></label>
+  <div class="addrow"><button type="button" class="btn ${pub ? 'hot' : 'out'}" data-act="myprofile" ${pub ? '' : 'disabled'}>${ic('share')}Compartilhar perfil</button><button type="button" class="btn out" data-act="viewprofile" ${pub ? '' : 'disabled'}>Ver meu perfil</button></div>
+  <button type="button" class="tbtn" data-act="signout" style="align-self:flex-start">Sair da conta</button>`;
+}
+const googleG = '<svg class="i" viewBox="0 0 24 24" style="stroke:none"><path fill="#fff" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#fff" opacity=".85" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#fff" opacity=".7" d="M6.4 14a6 6 0 0 1 0-3.9V7.5H3.1a10 10 0 0 0 0 9z"/><path fill="#fff" opacity=".55" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.8-2.8A10 10 0 0 0 3.1 7.5l3.3 2.6C7.2 7.7 9.4 5.9 12 5.9z"/></svg>';
+async function shareProfile(){
+  const link = appUrl() + '#u=' + cloudUser.uid;
+  const text = `Minhas avaliações de filmes e séries no Assisti! 🎬`;
+  buzz();
+  try{
+    if (navigator.share){ await navigator.share({text, url:link}); return; }
+    await navigator.clipboard.writeText(text + ' ' + link); toast('Link do perfil copiado');
+  }catch(e){ if (e.name !== 'AbortError') toast('Não deu pra compartilhar neste navegador.'); }
+}
+
+/* ================= perfil público ================= */
+let profData = null;
+async function openProfile(uid){
+  const C = cloud();
+  $('pfBody').innerHTML = `<div class="grab"></div><div class="loading"><span class="spin"></span>Abrindo perfil…</div>`;
+  if (!$('profile').open) $('profile').showModal();
+  if (!C){ $('pfBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>Perfil</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div><p class="meta">Não consegui abrir perfis agora. Confira a internet e tente de novo.</p>`; return; }
+  try{
+    const d = await C.readPublic(uid);
+    if (!d || !d.profile?.public) throw Object.assign(new Error('private'), {code:'private'});
+    profData = {uid, ...d}; drawProfile();
+  }catch(e){
+    $('pfBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>Perfil privado</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div><p class="meta" style="margin:0">Esse perfil não está público agora, ou o link está incompleto.</p>`;
+  }
+}
+function drawProfile(){
+  const {uid, profile:p, items:list} = profData;
+  const mine = cloudUser?.uid === uid;
+  const done = list.filter(i => i.status === 'done').sort((a, b) => (b.watchedAt || b.updatedAt || 0) - (a.watchedAt || a.updatedAt || 0));
+  const rated = done.filter(i => i.rating);
+  const avg = rated.length ? (rated.reduce((s, i) => s + i.rating, 0) / rated.length).toFixed(1).replace('.', ',') : '–';
+  const gc = {}; done.forEach(i => (i.genres || []).forEach(g => gc[g] = (gc[g] || 0) + 1));
+  const topG = Object.entries(gc).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const favs = list.filter(i => i.fav);
+  const want = list.filter(i => i.status === 'want');
+  profData.pool = [];
+  const row = arr => `<div class="mini-hs">${arr.map(it => { const k = profData.pool.push(it) - 1; const have = inList(it);
+    return `<div class="card">${ph(it, {size:'w185'})}<div class="ct">${esc(it.title)}</div>${it.rating ? `<div class="cm">${mini(it.rating)}</div>` : ''}${mine ? '' : `<button type="button" class="addmini" data-padd="${k}" ${have ? 'disabled' : ''}>${have ? 'Na lista' : '+ Quero ver'}</button>`}</div>`; }).join('')}</div>`;
+  const reviews = done.filter(i => i.note).slice(0, 8).map(it => `<div class="rev">${ph(it, {size:'w92'})}<div><b>${esc(it.title)}</b>${it.rating ? ' ' + mini(it.rating) : ''}<p>“${esc(it.note)}”</p></div></div>`).join('');
+  const compat = !mine && items.size ? compatScore(list.map(i => ({...i}))).pct : null;
+  $('pfBody').innerHTML = `<div class="grab"></div>
+  <div class="shead"><span class="meta">${mine ? 'É assim que seus amigos veem' : 'Perfil no Assisti!'}</span><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
+  <div class="phead">${avatar({name:p.name, photo:p.photo}, 64)}<div><h2>${esc(p.name || 'Alguém')}</h2><span class="meta">${done.length} assistido${done.length === 1 ? '' : 's'} · nota média ${avg}${topG ? ' · curte ' + esc(topG) : ''}</span></div></div>
+  ${compat !== null ? `<div class="score" style="padding:0"><b style="font-size:2.4rem">${compat}%</b><span>de compatibilidade com o seu gosto</span></div>` : ''}
+  ${favs.length ? `<div class="q"><b>Favoritos</b>${row(favs.slice(0, 15))}</div>` : ''}
+  ${done.length ? `<div class="q"><b>Assistiu por último</b>${row(done.slice(0, 15))}</div>` : ''}
+  ${reviews ? `<div class="q"><b>Comentários</b><div class="revs">${reviews}</div></div>` : ''}
+  ${want.length ? `<div class="q"><b>Quer ver</b>${row(want.slice(0, 15))}</div>` : ''}
+  ${!list.length ? '<p class="meta">Ainda não tem nada por aqui.</p>' : ''}
+  ${mine ? `<button type="button" class="btn hot" data-act="myprofile">${ic('share')}Compartilhar meu perfil</button>` : `<button type="button" class="btn out" data-act="close">${items.size ? 'Voltar pra minha lista' : 'Criar minha lista'}</button>`}`;
+}
+$('profile').addEventListener('click', e => {
+  if (e.target === $('profile')) return $('profile').close();
+  const a = e.target.closest('[data-act]')?.dataset.act;
+  if (a === 'close') $('profile').close();
+  if (a === 'myprofile') shareProfile();
+  const b = e.target.closest('[data-padd]');
+  if (b){ const o = profData.pool[+b.dataset.padd], now = Date.now(); buzz();
+    put({title:o.title, year:o.year || '', kind:o.kind || 'Filme', poster:o.poster || '', overview:o.overview || '', genres:o.genres || [], runtime:o.runtime || 0, tmdb:o.tmdb || null, id:newId(), status:'want', rating:0, note:'', fav:false, createdAt:now, watchedAt:null});
+    drawProfile(); toast(`“${o.title}” foi pra Quero ver`); }
+});
 
 /* ================= mais filtros (celular) ================= */
 function openMore(){
@@ -1001,6 +1152,7 @@ function openSettings(){
   const fixed = !!(window.TMDB_KEY || '').trim();
   $('sBody').innerHTML = `<div class="grab"></div><div class="shead"><h2>Ajustes</h2><button type="button" class="icon-btn" data-act="close" aria-label="Fechar">${ic('x')}</button></div>
   ${IN_CLAUDE ? `<div class="note" id="syncNote">${esc(syncText)}</div>` : `
+  <div class="q"><b>Sua conta</b><div class="q" id="acct">${accountHTML()}</div></div>
   <div class="q"><b>Tema</b><div class="seg" role="radiogroup" aria-label="Tema">${[['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Escuro']].map(([v, l]) => `<button type="button" role="radio" data-theme-v="${v}" aria-checked="${prefs.theme === v}">${l}</button>`).join('')}</div></div>
   <div class="q"><b>Chave da API do TMDB</b>
     ${fixed ? '<p class="meta" style="margin:0">Já vem configurada no app. Nada a fazer aqui.</p>' : `<label class="fld"><span class="sr">Chave</span><input id="keyIn" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave (API Key)" value="${esc(getKey())}"></label>
@@ -1028,6 +1180,10 @@ $('settings').addEventListener('click', async e => {
   const a = e.target.closest('[data-act]')?.dataset.act;
   if (a === 'close') $('settings').close();
   if (a === 'compat'){ $('settings').close(); askLink(); }
+  if (a === 'signin') signIn();
+  if (a === 'signout') signOutCloud();
+  if (a === 'myprofile') shareProfile();
+  if (a === 'viewprofile'){ $('settings').close(); openProfile(cloudUser.uid); }
   if (a === 'key'){
     const k = $('keyIn').value.trim();
     try{ k ? localStorage.setItem(KKEY, k) : localStorage.removeItem(KKEY); }catch(err){}
@@ -1044,13 +1200,19 @@ $('settings').addEventListener('click', async e => {
   if (a === 'imp') $('impFile').click();
 });
 $('settings').addEventListener('change', async e => {
+  if (e.target.id === 'pubToggle'){
+    const on = e.target.checked; buzz();
+    try{ await cloud().setProfile(cloudUser.uid, {public:on}); cloudProfile = {...cloudProfile, public:on}; $('acct').innerHTML = accountHTML(); toast(on ? 'Perfil público: agora dá pra compartilhar o link' : 'Perfil privado de novo'); }
+    catch(err){ e.target.checked = !on; toast('Não deu pra mudar agora. Confira a internet.'); }
+    return;
+  }
   if (e.target.id !== 'impFile') return;
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try{
     const d = JSON.parse(await f.text()); const list = Array.isArray(d) ? d : d.items;
     if (!Array.isArray(list)) throw 0;
     let n = 0;
-    list.forEach(it => { if (it && it.id && it.title){ const c = items.get(it.id); if (!c || (it.updatedAt || 0) > (c.updatedAt || 0)){ items.set(it.id, it); n++; } } });
+    list.forEach(it => { if (it && it.id && it.title){ const c = items.get(it.id); if (!c || (it.updatedAt || 0) > (c.updatedAt || 0)){ items.set(it.id, it); pushRemote(it); n++; } } });
     saveLocal(); renderAll(); $('settings').close(); toast(`${n} título${n === 1 ? '' : 's'} restaurado${n === 1 ? '' : 's'}`);
   }catch(err){ toast('Esse arquivo não é um backup do Assisti!'); }
 });
@@ -1077,6 +1239,9 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-settings]')) return openSettings();
   const lay = e.target.closest('[data-layout]'); if (lay){ prefs.layout = lay.dataset.layout; savePrefs(); renderList(); return; }
   const o = e.target.closest('[data-open]'); if (o){ if (suppressClick){ suppressClick = false; return; } openFrom(o, items.get(o.dataset.open)); return; }
+  const na = e.target.closest('#nudge [data-act]')?.dataset.act;
+  if (na === 'signin') return signIn();
+  if (na === 'nudge-off'){ prefs.nudgeOff = true; savePrefs(); renderAccount(); return; }
   const a = e.target.closest('#empty [data-act]')?.dataset.act;
   if (a === 'focus-search'){ scrollTo({top:0}); $('q').focus(); }
   if (a === 'clear-all'){ Object.assign(F, DEF); F.q = ''; $('q').value = ''; $('qClear').hidden = true; renderList(); }
@@ -1110,6 +1275,8 @@ addEventListener('claude:export', e => e.detail.setRows('#out', filtered().map(i
 /* ================= início ================= */
 let syncText = 'Conectando à sua conta…';
 items = new Map(readJSON(LKEY, []).filter(x => x && x.id).map(x => [x.id, x]));
+addEventListener('cloud:ready', () => { startCloud(); renderAccount(); });
+if (window.AssistiCloud) startCloud();
 checkHash(); renderList(); setView(['list', 'discover', 'history'].includes(prefs.view) ? prefs.view : 'list'); renderAll();
 if (!IN_CLAUDE && 'serviceWorker' in navigator && location.protocol === 'https:'){
   // quando sai versão nova, o app recarrega sozinho uma vez
