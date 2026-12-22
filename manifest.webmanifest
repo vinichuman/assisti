@@ -1,0 +1,15 @@
+{
+  "name": "Assisti",
+  "short_name": "Assisti",
+  "description": "Sua lista de filmes, séries, desenhos e animes, com nota, comentário e sugestões.",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f6f2",
+  "theme_color": "#0c7c76",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
