@@ -1,4 +1,4 @@
-# Assisti
+# Assisti!
 
 Sua lista de filmes, séries, desenhos e animes, com nota, comentário, capa oficial e sugestões do que assistir.
 
@@ -17,6 +17,10 @@ Feito em HTML, CSS e JavaScript puro, sem build. Funciona como app no celular (P
 - **Segure um card** (ou clique com o botão direito) pra ações rápidas; **arraste a janela pra baixo** pra fechar; vibração curta ao confirmar
 - Lembra os **últimos filtros e a aba** que você usou, e avisa quando está **sem internet**
 - Funciona em **celular, tablet, computador e TV** (na TV, navega com as setas do controle)
+- **Card pros stories**: cada avaliação vira uma imagem 9:16 com o pôster, a nota e o comentário, pronta pro Instagram e o WhatsApp
+- **Retrospectiva do ano** grátis: títulos, horas, nota média, gênero e favoritos do ano, numa imagem pra postar
+- **Combina comigo?**: um link que mostra a % de compatibilidade de gosto com quem abrir, sem cadastro
+- **Meus streamings**: marque o que você assina e o Escolha por mim e o Descobrir sugerem só o que dá pra ver
 - **Backup**: baixar e restaurar a lista (fica salva só no aparelho)
 
 ## Como colocar no ar (GitHub Pages)
@@ -32,7 +36,7 @@ Feito em HTML, CSS e JavaScript puro, sem build. Funciona como app no celular (P
 
 3. **Crie o repositório**
    No GitHub, *New repository* → nome `assisti` → **Public** → *Create*.
-   Clique em *uploading an existing file* e arraste **todos os arquivos e a pasta `icons`**. *Commit changes*.
+   Clique em *uploading an existing file* e arraste **todos os arquivos** (são 8, todos soltos, sem pasta). *Commit changes*.
 
 4. **Ligue o GitHub Pages**
    No repositório: *Settings* → *Pages* → em *Branch* escolha `main` e `/ (root)` → *Save*.
@@ -56,7 +60,7 @@ A chave fica visível no código do site. Para a API do TMDB isso é comum em pr
 
 ## Atualizando o app
 
-Depois de mudar algum arquivo, troque `assisti-v3` por `assisti-v4` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
+Depois de mudar algum arquivo, troque `assisti-v11` por `assisti-v12` (e assim por diante) no `sw.js`. Assim os celulares que já instalaram baixam a versão nova.
 
 ## Arquivos
 
@@ -67,7 +71,7 @@ Depois de mudar algum arquivo, troque `assisti-v3` por `assisti-v4` (e assim por
 | `config.js` | Sua chave do TMDB |
 | `sw.js` | Funcionar sem internet e guardar as capas |
 | `manifest.webmanifest` | Instalar como app no celular |
-| `icons/` | Ícone do app |
+| `icon-192.png`, `icon-512.png` | Ícone do app |
 
 ---
 
